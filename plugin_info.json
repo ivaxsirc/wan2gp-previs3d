@@ -1,0 +1,16 @@
+{
+  "name": "Previs 3D",
+  "author": "",
+  "version": "257",
+  "description": "Lay out a clay set from a prompt, edit it in 3D, capture frames from its cameras and make them realistic for Showrunner shots.",
+  "type": "app",
+  "date": "",
+  "wan2gp_version": "",
+  "app_url": "/previs3d",
+  "fullscreen": true,
+  "info_card": {
+    "tagline": "From Clay Rehearsal to Cinematic Frame",
+    "description": "Describe a set and Deepy blocks it in grey clay: shapes, posable figures, generated props and cameras. Fix proportions and poses by hand, capture frames and turn them into realistic start and end pictures for your Showrunner shots.",
+    "details": "Layout needs Deepy Prime · Scans use WorldMirror 2.0 (Gaussian splats), MapAnything or LingBot-Map 2 · Realistic frames use Qwen Image 2.1, Z-Image and H3-Image"
+  }
+}

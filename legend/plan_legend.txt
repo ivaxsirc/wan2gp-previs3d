@@ -1,0 +1,14 @@
+# Llegenda dels plànols per a Deepy (Previs 3D, v118)
+#
+# Aquest text s'envia a Deepy amb cada plànol, juntament amb la làmina plan_legend.png (els símbols habituals).
+# Les línies que comencen amb # no s'envien. Escriu-hi, en català o en anglès, una línia per símbol, com dibuixen
+# els TEUS plànols el que la làmina no explica o explica diferent. Exemples (treu-ne el # per fer-los servir):
+#
+# - Un rectangle amb una X a dins és un armari encastat (shape wardrobe).
+# - Un cercle petit amb una creu és un llum de sostre: no l'escriguis.
+# - "ASC" és un ascensor: escriu-lo com una habitació anomenada Ascensor.
+# - Les parets de color gris clar són envans; les negres, parets mestres.
+# - Una porta amb dos arcs petits és una porta de vaivé (style double).
+# - Les finestres es dibuixen com una línia blava fina a la paret.
+#
+# Si una actualització del plugin substitueix aquest fitxer, guarda'n abans una còpia de les línies que hi hagis afegit.

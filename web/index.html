@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Previs 3D</title>
+  <link rel="stylesheet" href="assets/css/app.css">
+  <script type="importmap">{"imports": {"three": "./assets/vendor/three/three.module.js", "three/addons/": "./assets/vendor/three/addons/", "@sparkjsdev/spark": "./assets/vendor/spark/spark.module.js"}}</script>
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="bar">
+      <button class="set-button" id="sets-button" type="button" data-i18n-title="Your sets" title="Your sets">
+        <span class="set-label" data-i18n>Set</span>
+        <span class="set-title" id="set-title">No set open</span>
+      </button>
+      <form class="brief" id="brief">
+        <label class="visually-hidden" for="brief-text" data-i18n>Describe the set</label>
+        <textarea id="brief-text" rows="1" data-i18n-placeholder="Describe the set: the place, who is in it, where they stand and what they do" placeholder="Describe the set: the place, who is in it, where they stand and what they do"></textarea>
+        <label class="check" data-i18n-title="Generate 3D models of the described objects after the layout (uses the GPU)" title="Generate 3D models of the described objects after the layout (uses the GPU)">
+          <input type="checkbox" id="brief-models"> <span data-i18n>Make models</span>
+        </label>
+        <button class="plain" id="brief-people" type="button" data-i18n-title="The people of the scene with their photos, as a cast: each figure Deepy lays out takes the photo of the person it is" title="The people of the scene with their photos, as a cast: each figure Deepy lays out takes the photo of the person it is"><span data-i18n>People</span> <span id="brief-people-count"></span></button>
+        <button class="primary" id="brief-go" type="submit" data-i18n>Lay out</button>
+      </form>
+      <div class="link" id="link"></div>
+      <div class="language" id="language" role="group" data-i18n-aria-label="Language" aria-label="Language"><button type="button" data-language="ca" lang="ca">CA</button><button type="button" data-language="en" lang="en">EN</button></div>
+      <button class="icon-button" id="settings-button" type="button" data-i18n-title="Models used" title="Models used" data-i18n>Models</button>
+    </header>
+
+    <aside class="side left" id="left">
+      <section class="add" data-i18n-aria-label="Add to the set" aria-label="Add to the set">
+        <h2 data-i18n>Add</h2>
+        <div class="add-grid" id="add-grid"></div>
+      </section>
+      <section class="outline" data-i18n-aria-label="In the set" aria-label="In the set">
+        <h2 data-i18n>In the set</h2>
+        <div id="outliner" class="outliner"></div>
+      </section>
+    </aside>
+
+    <main class="viewport" id="viewport">
+      <div class="stage-host" id="stage-host"></div>
+      <div class="frame-guide" id="frame-guide" hidden><img class="plate" id="plate" alt="" hidden><span class="lens-label" id="lens-label"></span></div>
+      <div class="tools" id="tools"></div>
+      <div class="hint" id="hint" hidden></div>
+      <div class="measure" id="measure" hidden></div>
+      <button class="capture" id="capture" type="button" data-i18n-title="Capture a clay frame from the shot camera (Space)" title="Capture a clay frame from the shot camera (Space)"><span class="tally"></span><span data-i18n>Capture frame</span></button>
+      <div class="busy" id="busy" hidden></div>
+    </main>
+
+    <aside class="side right" id="inspector" data-i18n-aria-label="Properties" aria-label="Properties"></aside>
+
+    <footer class="frames" id="frames-panel">
+      <div class="frames-head">
+        <h2 data-i18n>Frames</h2>
+        <div class="jobs" id="jobs" aria-live="polite"></div>
+      </div>
+      <div class="frames-strip" id="frames"></div>
+    </footer>
+  </div>
+
+  <dialog id="dialog" class="dialog"></dialog>
+  <div class="toasts" id="toasts" aria-live="assertive"></div>
+  <script type="module" src="assets/js/app.js"></script>
+</body>
+</html>

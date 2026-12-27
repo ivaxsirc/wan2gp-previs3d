@@ -6703,6 +6703,98 @@ class PrevisService:
             traceback.print_exc()
             return glb
 
+    # v281: the things Magic Mask looks for in a scan's first photo, outdoors first (in English for it, with their names in the set)
+    SPLIT_WORDS = {"sun lounger": "Gandula", "outdoor chair": "Cadira", "swimming pool": "Piscina", "tree": "Arbre", "bush": "Arbust",
+                   "potted plant": "Planta", "bicycle": "Bicicleta", "parasol": "Para-sol", "car": "Cotxe", "towel": "Tovallola"}
+
+    def split_scan(self, scene_id: str, object_id: str, words: str = "") -> dict[str, Any]:
+        """v281 (the user: «Review object by object finds only one: if you found them I could give each one its photo»): a Grog3D
+        scan split into the things in it (scansplit.py), each its own object of the set where it stood; the rest keeps the scan's name."""
+        scene = self.store.get(scene_id)
+        item = next((entry for entry in scene["objects"] if entry["id"] == object_id), None)
+        if item is None or item.get("type") != "asset" or not item.get("scan_mesh"):
+            raise ValueError("Choose a Grog3D scan first.")
+        if not item.get("mesh_cameras") or not item.get("sources"):
+            raise ValueError("This scan was made before version 281 and does not keep its cameras: make it again with Scan a place.")
+        folder = self.store.folder(scene_id)
+
+        def work(job: Job):
+            import cv2
+            from PIL import Image, ImageOps
+            from . import sceneobjects
+            from .scansplit import placed_parts, split_scan
+            data = json.loads((folder / item["mesh_cameras"]).read_text(encoding="utf-8"))
+            camera = next((entry for entry in data.get("cameras") or [] if entry.get("source") == "photo 1"), None)
+            photo_entry = next((entry for entry in item["sources"] if entry.get("name") == "photo 1"), None)
+            if camera is None or photo_entry is None:
+                raise RuntimeError("The scan's first photo or its camera is missing.")
+            with Image.open(folder / photo_entry["path"]) as opened:
+                plain = opened.convert("RGB")
+                turned = ImageOps.exif_transpose(plain)
+            aspect = float(camera["width"]) / float(camera["height"])
+            picture = turned if abs(turned.width / turned.height - aspect) <= abs(plain.width / plain.height - aspect) else plain
+            photo = np.asarray(picture)
+            try:
+                from shared import magic_mask
+                from shared.utils.download import process_files_def_if_needed
+            except ImportError as error:
+                raise RuntimeError("This needs WanGP's Magic Mask: update WanGP (version 24 or later).") from error
+            asked = [self._english(job, word.strip()) for word in re.split(r"[,;\n]+", words or "") if word.strip()][:12]
+            extra = asked + [word for word in self.SPLIT_WORDS if word not in asked]
+
+            def marks_of(rgb: np.ndarray):
+                small = rgb
+                if max(rgb.shape[:2]) > 1536:
+                    k = 1536 / max(rgb.shape[:2])
+                    small = cv2.resize(rgb, (round(rgb.shape[1] * k), round(rgb.shape[0] * k)), interpolation=cv2.INTER_AREA)
+                palette = [(number, 0, 0) for number in range(1, 101)]
+                with self._gpu:
+                    process_files_def_if_needed(magic_mask.query_download_def())
+
+                    def segment(word: str) -> np.ndarray:
+                        if job.cancelled:
+                            raise RuntimeError("Cancelled.")
+                        return magic_mask.generate_keyword_masks(small[None], [word], colorize_objects=True, color_palette=palette)[0, :, :, 0]
+
+                    image, pieces = sceneobjects.label_masks(small, segment, extra,
+                                                             lambda word, share: job.update(text=f"Looking for: {word}", progress=0.05 + 0.6 * share))
+                marks = np.zeros(image.shape[:2], np.int64)
+                names = {}
+                for number, piece in enumerate(pieces, start=1):
+                    marks[np.all(image == np.array(piece["color"], np.uint8), axis=-1)] = number
+                    names[number] = self.SPLIT_WORDS.get(piece["keyword"], piece["name"])
+                print(f"[Previs 3D] Split the scan: found {', '.join(names.values()) or 'nothing'}")
+                return marks, names
+
+            job.update(text="Finding the things in the scan's first photo (Magic Mask)", progress=0.03)
+            parts_folder = folder / "scans"
+            stem = f"{object_key(item.get('name') or 'scan')}_{uuid.uuid4().hex[:5]}"
+            parts = split_scan(folder / item["src"], camera, photo, marks_of, parts_folder, stem)
+            if len(parts) < 2:
+                raise RuntimeError("No separate thing was found in the scan's first photo. Write what to look for (a chair, a table…).")
+            job.update(text=f"Putting the {len(parts) - 1} things in the set where they stood", progress=0.9)
+            bounds = item.get("scan_bounds") or [parts[0]["low"], parts[0]["high"]]
+            places = placed_parts(item, bounds[0], bounds[1], parts)
+            counts: dict[str, int] = {}
+            changes = []
+            for part, place in zip(parts, places):
+                src = f"scans/{part['file'].name}"
+                low, high = part["low"], part["high"]
+                if part["name"] is None:
+                    name = item.get("name") or "Scan"
+                else:
+                    counts[part["name"]] = counts.get(part["name"], 0) + 1
+                    name = f"{part['name']} {counts[part['name']]}"
+                changes.append({**{key: item[key] for key in ("level", "cameras_file", "video") if key in item},
+                                "type": "asset", "name": name, "prompt": name, "src": src, "scan_mesh": True,
+                                "mesh_cameras": item["mesh_cameras"], "sources": item["sources"], "scan_bounds": [low, high],
+                                "scan_whole": item["src"], **place})
+            saved = self.store.patch_objects(scene_id, changes, remove=[object_id], author="split")
+            made = [entry["id"] for entry in saved["objects"][-len(changes):]]
+            return {"objects": made, "names": [change["name"] for change in changes], "scene": saved}
+
+        return self._start("split", scene_id, f"Split: {item.get('name') or 'scan'}", work)
+
     def reconstruct(self, scene_id: str, pictures: list[Path], video: Path | None, model: str, name: str, size: str = "room",
                     options: dict[str, Any] | None = None) -> dict[str, Any]:
         options = options or {}
@@ -6795,9 +6887,18 @@ class PrevisService:
             low, high = bake_glb(glb, baked, placement)
             src = self.store.keep_file(scene_id, baked, "scans", name)
             kept_cameras = self.store.keep_file(scene_id, cameras, "scans", f"{name}_cameras") if cameras else ""
+            mesh_cameras = ""
+            if cameras:  # v281: the cameras moved with the mesh, to split it later into the things in it
+                from .scansplit import place_cameras
+                try:
+                    placed = place_cameras(cameras, placement, glb.with_name(f"{glb.stem}_cameras_placed.json"))
+                    mesh_cameras = self.store.keep_file(scene_id, placed, "scans", f"{name}_cameras_placed")
+                except Exception:
+                    traceback.print_exc()
             folder = self.store.folder(scene_id)
             relative = lambda path: Path(path).resolve().relative_to(folder.resolve()).as_posix()  # noqa: E731
             item = {"type": "asset", "name": name, "src": src, "prompt": name, "scan_mesh": True, "cameras_file": kept_cameras,
+                    "mesh_cameras": mesh_cameras, "scan_bounds": [list(low), list(high)],
                     "position": [round((low[0] + high[0]) / 2, 4), round(low[1], 4), round((low[2] + high[2]) / 2, 4)], "rotation": [0, 0, 0],
                     "scale": [1, 1, 1], "size": {"w": round(high[0] - low[0], 4), "h": round(high[1] - low[1], 4), "d": round(high[2] - low[2], 4)},
                     "sources": [{"name": f"photo {index + 1}", "path": relative(path)} for index, path in enumerate(pictures)],

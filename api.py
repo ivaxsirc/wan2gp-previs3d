@@ -466,6 +466,14 @@ def create_app(service) -> FastAPI:
             chosen = {}
         return service.reconstruct(scene_id, pictures, video, model, name, size, chosen if isinstance(chosen, dict) else {})
 
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/split")
+    def split_scan(scene_id: str, object_id: str, words: str = Form("")):
+        """v281: a Grog3D scan split into the things in it, each its own object."""
+        try:
+            return service.split_scan(scene_id, object_id, words)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/align")
     def align(scene_id: str, object_id: str):
         result = service.align(scene_id, object_id)

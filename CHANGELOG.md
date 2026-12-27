@@ -1,5 +1,9 @@
 # Previs 3D: versions / versions
 
+## v281
+- **Separa un escaneig de Grog3D en objectes.** A l'inspector de l'escaneig, «Separa'l en objectes»: Magic Mask busca a la primera foto les cadires, gandules, la taula, el sofà, les plantes, els arbres, la piscina, la bicicleta… (i el que hi afegeixis a «Busca també»), i la càmera d'aquella foto diu sobre quines cares de la malla cau cada marca. Les cares que la foto no veu (el darrere d'una cadira) s'uneixen a la cosa que toquen, només dins del seu espai; una cara molt més a prop o més lluny que la cosa (la paret de darrere que surt per la vora de la màscara) no en forma part. Cada cosa passa a ser un objecte propi, amb la mateixa textura, al lloc on era (també si havies mogut, girat o escalat l'escaneig); la resta (la casa, el terra) es queda amb el nom de l'escaneig. Després «Revisa objecte per objecte» els troba un per un, i a cadascun li pots posar la seva foto.
+- Els escanejos de Grog3D guarden ara les càmeres col·locades com la malla, les fotos i els límits. Els d'abans d'aquesta versió s'han de tornar a fer per poder-los separar.
+
 ## v280
 - **Botó «Baixa l'Anything2Real i fes-lo servir»**, sota el camp «LoRA de realisme (Qwen Image Edit 2511)» (a «Fes-la més realista» i al diàleg realista). Baixa `anything2real_2601.safetensors` (614 MB, de Hugging Face; si una còpia falla, prova l'altra) a la carpeta de LoRAs del Qwen Image Edit que fa servir WanGP (`loras\qwen`), i el deixa posat com a LoRA de realisme. Si ja hi és, el botó només el posa.
 - Correcció de la nota de «Com és de veritat»: amb el Qwen Image Edit 2511 la imatge s'edita sencera i no hi ha canvi per ajustar; el canvi de 0,55 a 0,75 és per als altres models.

@@ -168,6 +168,17 @@ def normalize_object(raw: Any, taken: set[str]) -> dict[str, Any] | None:
             item["scan_mesh"] = True
             if isinstance(raw.get("scan_ceiling"), (int, float)):
                 item["scan_ceiling"] = _number(raw.get("scan_ceiling"), 2.6, 1.0, 10.0)
+            # v281: what is needed to split it into the things in it: its cameras as the mesh stands, its photos and video
+            for key in ("cameras_file", "mesh_cameras", "video", "scan_whole"):
+                if raw.get(key):
+                    item[key] = _text(raw.get(key), 300)
+            sources = raw.get("sources") if isinstance(raw.get("sources"), list) else []
+            if sources:
+                item["sources"] = [{"name": _text(entry.get("name"), 40), "path": _text(entry.get("path"), 300)} for entry in sources[:64]
+                                   if isinstance(entry, dict)]
+            if isinstance(raw.get("scan_bounds"), list) and len(raw["scan_bounds"]) == 2:
+                item["scan_bounds"] = [[_number(value, 0.0, -1e5, 1e5) for value in corner[:3]] for corner in raw["scan_bounds"]
+                                       if isinstance(corner, list)]
     if kind == "scan":
         item["src"] = _text(raw.get("src"), 300)
         item["metric"] = bool(raw.get("metric"))

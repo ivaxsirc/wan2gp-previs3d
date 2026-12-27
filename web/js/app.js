@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '280';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '281';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -1369,7 +1369,32 @@ function renderScanMeshFields(panel, item) {
       } catch (error) { fail(error); } finally { event.target.disabled = false; busy.textContent = ''; }
     }}, item.scan_ceiling ? t('Again to scale and straight') : t('To real scale and straight')), busy,
     h('button', {class: 'plain', onclick: () => scansPlanDialog()}, t('Plan from the scans'))));
-  panel.append(section);
+  // v281: the scan split into the things in it (the chairs, the table, each plant, the pool…), each its own object
+  const splitWords = h('input', {type: 'text', class: 'field', placeholder: t('Optional: more things to look for, e.g. hammock, barbecue')});
+  const splitNote = h('span', {class: 'note'});
+  const splitButton = h('button', {class: 'plain', disabled: !item.mesh_cameras, onclick: async () => {
+    splitButton.disabled = true;
+    splitNote.textContent = t('Finding the things in the first photo (Magic Mask)…');
+    try {
+      await save();
+      const job = await api.splitScan(state.scene.id, item.id, splitWords.value.trim());
+      state.jobs.push(job);
+      renderJobs();
+      pollJobs();
+      const done = await waitForJob(job.id);
+      if (done.status !== 'done') throw new Error(done.error || t('The scan could not be split.'));
+      adoptServerScene(done.result.scene);
+      toast(t('Split into {count}: {names}', {count: done.result.names.length, names: done.result.names.join(', ')}));
+    } catch (error) { splitNote.textContent = ''; fail(error); }
+    splitButton.disabled = false;
+  }}, t('Split it into objects'));
+  panel.append(h('div', {class: 'section'},
+    h('h4', {}, t('The things in the scan')),
+    h('p', {class: 'note'}, item.mesh_cameras
+      ? t('Each chair, table, plant, the pool… becomes its own object, where it stands (the scan\'s first photo says where each one is). Then «Review object by object» finds each one, and you can give each its own photo, move it or remove it.')
+      : t('This scan was made before version 281 and does not keep its cameras: make it again with Scan a place to split it.')),
+    fieldRow(t('Also look for'), splitWords),
+    h('div', {class: 'actions'}, splitButton, splitNote)));
 }
 
 function scansPlanDialog() {

@@ -48,7 +48,7 @@ export const api = {
   photoModel: (id, objectId, how = 'auto') => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/photo-model?how=${how}`),
   upload: (id, file) => call('POST', `${BASE}/scenes/${id}/upload`, form({file})),
   uploadPlate: (id, file) => call('POST', `${BASE}/scenes/${id}/plate`, form({file})),
-  scan: (id, files, model, name, size) => call('POST', `${BASE}/scenes/${id}/scan`, form({files, model, name, size})),
+  scan: (id, files, model, name, size, options = {}) => call('POST', `${BASE}/scenes/${id}/scan`, form({files, model, name, size, options})),
   capture: (id, clay, depth, mask, meta, ids = null) => call('POST', `${BASE}/scenes/${id}/frames`, form({clay: new File([clay], 'clay.png', {type: 'image/png'}), depth: new File([depth], 'depth.png', {type: 'image/png'}),
     ...(mask ? {mask: new File([mask], 'mask.png', {type: 'image/png'})} : {}), ...(ids ? {ids: new File([ids], 'ids.png', {type: 'image/png'})} : {}), meta: JSON.stringify(meta)})),
   removeFrame: (id, frameId) => call('DELETE', `${BASE}/scenes/${id}/frames/${frameId}`),

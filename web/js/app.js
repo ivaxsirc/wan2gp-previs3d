@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '277';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '278';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -2327,8 +2327,17 @@ function scanDialog() {
   const sizeRow = fieldRow(t('Size of the place'), size, t('How many frames of the video are read and how many points are kept'));
   const advice = h('p', {class: 'note'});
   const name = h('input', {type: 'text', value: t('Location scan')});
+  // v278: Grog3D's own choices: a building seen from outside, more detail, and the photos' own pixels put on its mesh
+  const grogScene = h('select', {}, h('option', {value: 'indoor'}, t('A room or an object')), h('option', {value: 'outdoor'}, t('A building or a place seen from outside')));
+  const grogDetail = h('input', {type: 'checkbox'});
+  const grogPhotos = h('input', {type: 'checkbox', checked: true});
+  const grogRow = h('div', {},
+    fieldRow(t('Scene'), grogScene),
+    h('label', {class: 'check'}, grogDetail, ' ', t('More detail (24 steps and a 4096 texture: slower)')),
+    h('label', {class: 'check'}, grogPhotos, ' ', t('Put the photos\' own pixels on the mesh, where they see it (much sharper; what no photo sees keeps Grog3D\'s texture)')));
   const refresh = () => {
     const lingbot = model.value === 'lingbot_map2', mirror = model.value === 'worldmirror_2';
+    grogRow.hidden = model.value !== 'grog3d';
     sizeRow.hidden = !lingbot && !mirror;
     advice.textContent = lingbot && size.value !== 'room'
       ? t('For a whole home, record one continuous video at walking pace: go through every room and doorway, come back to where you started, keep lights on and doors open, and avoid pointing at blank walls. A slow 3 to 10 minute walk works well.')
@@ -2405,6 +2414,7 @@ function scanDialog() {
       if (photoName && name.value === t('Location scan')) name.value = photoName.replace(/\.[^.]+$/, '');
       orbit.picks = orbit.picks.filter((pick) => !(pick.frame >= 0));  // a new video: its frames instead of the old video's
       showVideo(done.result.video);
+      grogScene.value = 'outdoor';
       await addPicks(done.result.views || []);
     } catch (error) { orbitNote.textContent = ''; fail(error); }
     orbitButton.disabled = false;
@@ -2434,11 +2444,12 @@ function scanDialog() {
     if (!last.video) return;
     orbitBox.open = true;
     showVideo(last.video);
+    grogScene.value = 'outdoor';
     await addPicks(last.views || []);
   }).catch(() => {});
   openDialog(h('h3', {}, t('Scan a place')),
     h('p', {class: 'note'}, t('Give overlapping photos of one place, taken while walking around it, or a slow video of it. Nothing in the place should move. The scan becomes a point cloud you can build the set around; a relative-scale scan needs one measurement to get its real size.')),
-    orbitBox, fieldRow(t('Photos or video'), files), fieldRow(t('Reconstruction'), model), sizeRow, advice, fieldRow(t('Name'), name),
+    orbitBox, fieldRow(t('Photos or video'), files), fieldRow(t('Reconstruction'), model), grogRow, sizeRow, advice, fieldRow(t('Name'), name),
     h('div', {class: 'buttons'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', onclick: async () => {
       let chosen = [...files.files];
       if (orbit.video && useVideo.checked) {  // v275: the orbit video itself
@@ -2448,7 +2459,8 @@ function scanDialog() {
       if (!chosen.length) { toast(t('Choose the photos or the video first.'), 'error'); return; }
       try {
         await save();
-        const job = await api.scan(state.scene.id, chosen, model.value, name.value, size.value);
+        const job = await api.scan(state.scene.id, chosen, model.value, name.value, size.value,
+          {scene: grogScene.value, detail: grogDetail.checked, photos: grogPhotos.checked});
         closeDialog();
         state.jobs.push(job);
         renderJobs();

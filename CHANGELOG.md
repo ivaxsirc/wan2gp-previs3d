@@ -1,5 +1,10 @@
 # Previs 3D: versions / versions
 
+## v278
+- **Grog3D amb els píxels de les fotos.** Grog3D fa una textura a la seva mida de treball i hi perd el detall de la foto (marcs, lamel·les, vores). Però també diu on era la càmera de cada foto. Ara Previs agafa cada punt de la malla que una foto veu i hi posa el píxel de la foto a la mida original; si una cosa més propera l'amaga, no. Quan diverses fotos el veuen, guanya la que el mira més de cara (res no queda borrós per petits desajustos). El que no veu cap foto es queda amb la textura de Grog3D, amb la vora fosa. És el que es fa a mà al Blender (fSpy + pintar per projecció), fet automàtic. El fitxer de Grog3D de la galeria es queda tal com era; la versió amb fotos es desa al costat.
+- **Opcions de Grog3D a «Escaneja un lloc»:** «Una habitació o un objecte» o «Un edifici o un lloc vist des de fora» (Grog3D treu el cel i el fons llunyà; abans sempre era «interior»), «Més detall» (24 passos i textura de 4096), i la casella dels píxels de les fotos (marcada). Amb el vídeo de la volta, l'escena passa sola a «des de fora».
+- «Com un lloc escanejat» (el tros marcat d'una foto) fa servir també la textura de 4096 i els píxels de la foto.
+
 ## v277
 - **Les fotos del vídeo de la casa ja no es perden si tanques el diàleg.** L'escena recorda l'últim vídeo i les fotos que hi has deixat (després d'afegir-ne o esborrar-ne). Quan tornes a obrir «Escaneja un lloc», l'apartat de l'edifici s'obre sol amb el vídeo i les fotos. Si el vídeo encara s'està fent, l'espera i hi posa les fotos quan acaba; si l'acaba amb el diàleg tancat, surt un avís. També val si reinicies WanGP.
 - El nombre triat (6, 8 o 16) ja compta des del primer vídeo.

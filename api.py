@@ -440,7 +440,8 @@ def create_app(service) -> FastAPI:
             path.unlink(missing_ok=True)
 
     @app.post("/api/scenes/{scene_id}/scan")
-    async def scan(scene_id: str, files: list[UploadFile] = File(...), model: str = Form(""), name: str = Form("Scan"), size: str = Form("room")):
+    async def scan(scene_id: str, files: list[UploadFile] = File(...), model: str = Form(""), name: str = Form("Scan"), size: str = Form("room"),
+                   options: str = Form("")):
         pictures, video, kept = [], None, []
         try:
             for upload in files:
@@ -458,7 +459,11 @@ def create_app(service) -> FastAPI:
         finally:
             for path in kept:
                 path.unlink(missing_ok=True)
-        return service.reconstruct(scene_id, pictures, video, model, name, size)
+        try:  # v278: Grog3D's scene type, more detail and the photos on the mesh
+            chosen = json.loads(options) if options else {}
+        except ValueError:
+            chosen = {}
+        return service.reconstruct(scene_id, pictures, video, model, name, size, chosen if isinstance(chosen, dict) else {})
 
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/align")
     def align(scene_id: str, object_id: str):

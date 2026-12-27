@@ -6250,13 +6250,14 @@ class PrevisService:
         name = re.sub(r"[^A-Za-z0-9]+", "_", str(item.get("name") or "place")).strip("_")[:40] or "place"
         settings = {"model_type": "grog3d", "prompt": name, "image_refs": [str(crop)], "video_prompt_type": "I", "model_mode": "textured",
                     "num_inference_steps": 12, "guidance_scale": 7.5,
-                    "custom_settings": {"max_frames": 8, "scene": "outdoor", "gravity": 1, "texture_size": 2048}}
+                    "custom_settings": {"max_frames": 8, "scene": "outdoor", "gravity": 1, "texture_size": 4096}}
         job.update(text=f"Shaping {item['name']} like a scanned place (Grog3D)", progress=low)
-        files = self._generate(job, settings, low, high - 0.03)
+        files = self._generate(job, settings, low, high - 0.05)
         glb = next((path for path in files if path.suffix.lower() == ".glb"), None)
         if glb is None:
             raise RuntimeError(f"Grog3D gave no mesh (files: {', '.join(path.name for path in files) or 'none'}).")
         cameras = next(iter(sorted(glb.parent.glob(f"{glb.stem}*cameras*.json"))), None)
+        glb = self._photos_on_mesh(job, glb, cameras, [crop], None)  # v278: the photo's own pixels where it sees the mesh
         cameras = normalized_cameras(cameras) if cameras else None
         points = write_ply_points(glb_points(glb), glb.with_name(f"{glb.stem}_vertices.ply"))
         try:
@@ -6651,7 +6652,56 @@ class PrevisService:
 
     # Photos or a video of a real place become a point cloud ---------------------------------------------------------------------------------
 
-    def reconstruct(self, scene_id: str, pictures: list[Path], video: Path | None, model: str, name: str, size: str = "room") -> dict[str, Any]:
+    def _photos_on_mesh(self, job: Job, glb: Path, cameras_path: Path | None, pictures: list[Path], video: Path | None) -> Path:
+        """v278: the photos' own pixels on Grog3D's mesh where they see it (photoproject.py), its texture kept where none does. Grog3D
+        names its views "photo N" (the N-th photo given) and "frame N" (that frame of the video)."""
+        from PIL import Image, ImageOps
+        from .photoproject import project_photos
+        if not cameras_path:
+            return glb
+        data = json.loads(Path(cameras_path).read_text(encoding="utf-8"))
+        cameras = data.get("cameras") if isinstance(data, dict) else data
+        cameras = [camera for camera in cameras or [] if isinstance(camera.get("camera_to_world"), list) and camera.get("intrinsics")]
+        shown: dict[str, np.ndarray] = {}
+        for camera in cameras:
+            source = str(camera.get("source") or "")
+            found = re.match(r"^(photo|frame) (\d+)$", source)
+            if not found:
+                continue
+            number = int(found.group(2))
+            if found.group(1) == "photo" and 1 <= number <= len(pictures):
+                with Image.open(pictures[number - 1]) as picture:
+                    picture = picture.convert("RGB")
+                    turned = ImageOps.exif_transpose(picture)
+                    # the way round Grog3D read it: its views keep the first photo's shape
+                    aspect = float(camera["width"]) / float(camera["height"])
+                    if number == 1 and abs(turned.width / turned.height - aspect) > abs(picture.width / picture.height - aspect):
+                        turned = picture
+                    shown[source] = np.asarray(turned)
+            elif found.group(1) == "frame" and video is not None:
+                import cv2
+                capture = cv2.VideoCapture(str(video))
+                capture.set(cv2.CAP_PROP_POS_FRAMES, number)
+                ok, frame = capture.read()
+                capture.release()
+                if ok:
+                    shown[source] = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        if not shown:
+            return glb
+        job.update(text=f"Putting the photos' own pixels on the mesh ({len(shown)} views)", progress=job.progress)
+        target = glb.with_name(f"{glb.stem}_photos.glb")  # Grog3D's own file stays as it was in the gallery
+        try:
+            result = project_photos(glb, cameras, shown, target)
+            print(f"[Previs 3D] Photos on the mesh: {result['views']} views, {result['share']:.0%} of the surface from a photo, "
+                  f"texture {result['texture'][0]}x{result['texture'][1]}")
+            return target
+        except Exception:  # Grog3D's own texture stays
+            traceback.print_exc()
+            return glb
+
+    def reconstruct(self, scene_id: str, pictures: list[Path], video: Path | None, model: str, name: str, size: str = "room",
+                    options: dict[str, Any] | None = None) -> dict[str, Any]:
+        options = options or {}
         model = model if model in RECON_MODELS else self.config()["recon_model"]
         spec = RECON_MODELS[model]
         if spec.get("single") and (video is not None or len(pictures) != 1):
@@ -6713,14 +6763,22 @@ class PrevisService:
             photos' cameras give the up and the eye height), baked into the file and put in the set as a model standing on the floor."""
             from .align import align_scan, bake_glb, glb_points, write_ply_points
             frames = {"room": 8, "home": 12, "large": 16}.get(size, 8)
-            settings.update({"model_mode": "textured", "num_inference_steps": 12, "guidance_scale": 7.5,
-                             "custom_settings": {"max_frames": max(1, min(frames, 16 - len(pictures))), "scene": "indoor", "gravity": 1, "texture_size": 2048}})
-            files = self._generate(job, settings, 0.0, 0.92)
+            # v278: «outdoor» for a building seen from outside (Grog3D drops the sky and the far background); «more detail»: more
+            # steps and a 4096 texture
+            detail = bool(options.get("detail"))
+            settings.update({"model_mode": "textured", "num_inference_steps": 24 if detail else 12, "guidance_scale": 7.5,
+                             "custom_settings": {"max_frames": max(1, min(frames, 16 - len(pictures))),
+                                                 "scene": "outdoor" if options.get("scene") == "outdoor" else "indoor", "gravity": 1,
+                                                 "texture_size": 4096 if detail else 2048}})
+            files = self._generate(job, settings, 0.0, 0.88)
             glb = next((path for path in files if path.suffix.lower() == ".glb"), None)
             if glb is None:
                 raise RuntimeError(f"Grog3D gave no mesh (files: {', '.join(path.name for path in files) or 'none'}).")
             print(f"[Previs 3D] Grog3D gave: {', '.join(path.name for path in files)}")
             cameras = next(iter(sorted(glb.parent.glob(f"{glb.stem}*cameras*.json"))), None)
+            if options.get("photos", True):
+                job.update(progress=0.9)
+                glb = self._photos_on_mesh(job, glb, cameras, pictures, video)
             cameras = normalized_cameras(cameras) if cameras else None
             job.update(text="Standing the room on the floor", progress=0.94)
             points = write_ply_points(glb_points(glb), glb.with_name(f"{glb.stem}_vertices.ply"))

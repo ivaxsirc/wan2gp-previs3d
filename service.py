@@ -11589,6 +11589,18 @@ class PrevisService:
             region = mask[sy0:sy1, sx0:sx1]
             patch = alone[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0]
             own = method if not item.get("model") else "render"
+            # v290 (the user: «sitting with her feet in the pool, but the realistic picture makes her stand as in her photo»): AnyAngle only
+            # turns the photo to the camera, so the photo's pose stays: a figure not standing (sitting, lying, kneeling, crouching) is
+            # drawn by PoseStudio when it is here, else by P-H3-Image, which takes the pose from the mannequin
+            sitting = str(item.get("pose") or "stand") in ("sit", "lying", "kneel", "crouch")
+            if own == "anyangle" and sitting:
+                if wanted == "auto" and self._has_model(P_H3_MODEL) is not False:
+                    own = "posestudio" if lora is not None else "h3"
+                    print(f"[Previs 3D] {item.get('name') or 'A person'} is not standing ({item.get('pose')}): drawn by "
+                          f"{'PoseStudio' if own == 'posestudio' else 'P-H3-Image'}, which takes the mannequin's pose (AnyAngle keeps the photo's)")
+                else:
+                    print(f"[Previs 3D] {item.get('name') or 'A person'} is {item.get('pose')}, but AnyAngle keeps the photo's pose: choose «auto», "
+                          f"PoseStudio or P-H3 in Models → people, for this pose")
             if own == "posestudio":  # in grey, as the PoseStudio mannequin is (its shading kept: the pose reads from it, nothing of its colour)
                 shade = clay[sy0:sy1, sx0:sx1].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
                 shade = np.clip(70 + (shade - shade[region].min()) / max(float(np.ptp(shade[region])), 1.0) * 150, 0, 255).astype(np.uint8)
@@ -12217,8 +12229,13 @@ class PrevisService:
             if place:
                 break
         how = ("inside" if re.search(r"(?<!\w)(dins|dintre|dentro|inside|in the water|a l aigua|en el agua)(?!\w)", plain) else
-               "edge" if re.search(r"(?<!\w)(vora|vorera|voreta|borde|orilla|edge|al costat|junto|next to|beside|by the)(?!\w)", plain) else
+               "edge" if re.search(r"(?<!\w)(vora|vorera|voreta|borde|orilla|edge|al costat|junto|next to|beside|by the|banda|lado|side)(?!\w)", plain) else
                "on" if re.search(r"(?<!\w)(sobre|damunt|a sobre|encima|on top|on the)(?!\w)", plain) else "front")
+        # v289 (the user: «it puts her where it likes: I should click the spot, or it should understand on which side of the pool»): the side
+        side = ("right" if re.search(r"(?<!\w)(dreta|derecha|right)(?!\w)", plain) else
+                "left" if re.search(r"(?<!\w)(esquerra|izquierda|left)(?!\w)", plain) else
+                "far" if re.search(r"(?<!\w)(fons|del fons|darrere|altra banda|l altra banda|otro lado|al fondo|detras|far|behind|lluny)(?!\w)", plain) else
+                "near")
         if place is None:
             raise ValueError("Say where (a pool, a tree, a table, the lawn…), or click where.")
 
@@ -12243,19 +12260,27 @@ class PrevisService:
             ys, xs = np.nonzero(mask)
             height, width = mask.shape
             centre = [float(xs.mean() / width), float(ys.mean() / height)]
-            column = int(round(xs.mean()))
+            column, row = int(round(xs.mean())), int(round(ys.mean()))
             rows = np.nonzero(mask[:, max(0, column - 2): column + 3].any(axis=1))[0]
+            cols = np.nonzero(mask[max(0, row - 2): row + 3, :].any(axis=0))[0]
             bottom, top = (int(rows.max()), int(rows.min())) if len(rows) else (int(ys.max()), int(ys.min()))
-            if how == "inside":
-                spot = centre
+            right, left = (int(cols.max()), int(cols.min())) if len(cols) else (int(xs.max()), int(xs.min()))
+            # its border on the side said (near: the one nearest the camera, the bottom of the photo; far: the top), just outside it
+            out = {"near": (column, bottom + 0.012 * height), "far": (column, top - 0.012 * height),
+                   "left": (left - 0.012 * width, row), "right": (right + 0.012 * width, row)}[side]
+            border = {"near": (column, bottom), "far": (column, top), "left": (left, row), "right": (right, row)}[side]
+            if how == "inside":  # in it, towards the side said (its middle when none)
+                spot = list(centre) if side == "near" and not re.search(r"(?<!\w)(prop|aprop|near)(?!\w)", plain) else \
+                    [float((xs.mean() + (border[0] - xs.mean()) * 0.6) / width), float((ys.mean() + (border[1] - ys.mean()) * 0.6) / height)]
             elif how == "on":
                 spot = [centre[0], float((top + (bottom - top) * 0.3) / height)]
-            elif how == "edge":  # just out of it, on its side nearest the camera (the pool's border, not its water)
-                spot = [float(column / width), float(min(height - 1, bottom + 0.012 * height) / height)]
-            else:  # in front of it
-                spot = [float(column / width), float(min(height - 1, bottom + 0.04 * height) / height)]
-            print(f"[Previs 3D] A person «{sentence[:60]}»: {place}, {how}, at {spot[0]:.3f}, {spot[1]:.3f} of the photo")
-            return {"place": place, "how": how, "spot": spot, "centre": centre}
+            elif how == "edge":  # just out of it, on the side said (the pool's border, not its water)
+                spot = [float(out[0] / width), float(out[1] / height)]
+            else:  # in front of it, on the side said
+                spot = [float((border[0] + (out[0] - border[0]) * 3.3) / width), float((border[1] + (out[1] - border[1]) * 3.3) / height)]
+            spot = [min(0.999, max(0.0, spot[0])), min(0.999, max(0.0, spot[1]))]
+            print(f"[Previs 3D] A person «{sentence[:60]}»: {place}, {how}, {side} side, at {spot[0]:.3f}, {spot[1]:.3f} of the photo")
+            return {"place": place, "how": how, "side": side, "spot": spot, "centre": centre}
 
         return self._start("look", scene_id, f"Where: {place}", work)
 

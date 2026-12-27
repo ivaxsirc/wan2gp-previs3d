@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '288';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '290';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -2142,13 +2142,21 @@ function personDialog() {
     stage.startPlacing(({id, point}) => {
       document.removeEventListener('keydown', cancel, true);
       const target = state.scene.objects.find((entry) => entry.id === id);
+      // v289: on a background photo's scan, with a place said, she goes where clicked, turned to that place and sat on its edge
+      const camera = state.view !== 'editor' ? findCamera(state.view) : null;
+      if (point && camera?.plate_background && target?.scan_mesh && said.value.trim()) {
+        reopen(async () => { if (!(await placeInPhoto(point))) make(target, point); });
+        return;
+      }
       reopen(() => make(target, point));
     });
   };
   // v288: looking through a camera whose photo is the background, the place said (the pool, a tree, the lawn) is found in that photo
   // (SAM 3) and the person stands, sits or lies there on the scan: by its edge (facing it, her hips at the edge's height so her legs go
   // over it), in it, on it or in front of it
-  const placeInPhoto = async () => {
+  // `clicked` (v289): the point the user clicked: she goes exactly there, the sentence still turning her to the place and sitting her on
+  // its edge
+  const placeInPhoto = async (clicked = null) => {
     const camera = state.view !== 'editor' ? findCamera(state.view) : null;
     if (!camera?.plate || !camera.plate_background) return false;
     found.textContent = t('Looking for the place in the photo (SAM 3)…');
@@ -2158,13 +2166,14 @@ function personDialog() {
       const done = await waitForJob(job.id);
       if (done.status !== 'done') throw new Error(done.error || t('The place was not found in the photo: click where.'));
       const {spot, centre, how, place} = done.result;
-      const at = await stage.pointOnPicture(camera.id, spot[0], spot[1]);
+      const at = clicked ? {point: clicked} : await stage.pointOnPicture(camera.id, spot[0], spot[1]);
       const middle = await stage.pointOnPicture(camera.id, centre[0], centre[1]);
       if (!at) throw new Error(t('The place was not found in the photo: click where.'));
       const given = {};
       const facing = middle && how !== 'inside' ? [middle.point[0] - at.point[0], middle.point[2] - at.point[2]] : null;
       if (facing && Math.hypot(...facing) > 0.05) given.rotation = [0, round(Math.atan2(facing[0], facing[1]) * 180 / Math.PI, 1), 0];
-      if (how === 'edge' && pose === 'sit') {  // sitting on the border: the hips at its height, a little back from it, the legs over it
+      if ((how === 'edge' || (clicked && how !== 'inside')) && pose === 'sit' && W('vora|vorera|borde|orilla|edge|banda|lado|side|peus|pies|feet|cames|piernas|legs').test(said.value)) {
+        // sitting on the border: the hips at its height, a little back from it, the legs over it
         const height = BODY_HEIGHTS[body] || 1.7;
         const back = facing && Math.hypot(...facing) > 0.05 ? facing.map((value) => -value / Math.hypot(...facing) * 0.12) : [0, 0];
         given.position = [round(at.point[0] + back[0], 3), round(at.point[1], 3), round(at.point[2] + back[1], 3)];
@@ -2174,7 +2183,11 @@ function personDialog() {
       found.textContent = '';
       await make(null, at.point, given);
       toast(t('Put by the {place} seen in the photo ({how}). Move her with the arrows if needed.', {place, how: ({edge: t('by its edge'), inside: t('in it'), on: t('on it'), front: t('in front of it')})[how] || how}));
-    } catch (error) { found.textContent = ''; fail(error); }
+    } catch (error) {
+      found.textContent = '';
+      if (clicked) await make(null, clicked);  // clicked: where clicked, even when the place said is not found in the photo
+      else fail(error);
+    }
     return true;
   };
   const findSaid = async () => {  // the thing named, the one by a desk or a table when it says so, else the one nearest the view

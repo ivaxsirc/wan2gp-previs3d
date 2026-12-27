@@ -1,5 +1,12 @@
 # Previs 3D: versions / versions
 
+## v290
+- **Una persona asseguda continua asseguda al realista.** Quan una figura té foto real, el pas «persones» la torna a dibuixar a partir de la foto. En mode «auto», sense el LoRA de PoseStudio, ho feia AnyAngle, que només gira la foto cap a la càmera i en conserva la postura (dreta). Ara, si la figura no està dreta (asseguda, estirada, agenollada, ajupida), la dibuixa PoseStudio si hi és o, si no, P-H3-Image, que agafa la postura del maniquí i la cara i la roba de la foto. Si a Models has triat AnyAngle a mà, el log avisa que per a aquesta postura cal «auto», PoseStudio o P-H3.
+
+## v289
+- **Quina banda del lloc.** «Posa-la-hi» entén la banda: «a la dreta», «a l'esquerra», «a l'altra banda / al fons», o la de davant (la més propera a la càmera, si no dius res), per a qualsevol lloc (piscina, arbre, taula…). «A la banda de…» compta com «a la vora»; «dins … a la banda dreta» la posa dins, cap a aquella banda.
+- **Clicar on va, amb la frase.** Mirant per una càmera amb foto de fons, «Clica on va al 3D…» posa la persona exactament on cliques, i la frase continua comptant: es gira cap al lloc que dius i, si està asseguda a la vora o amb els peus/cames dins, s'hi asseu amb el maluc a l'alçada de la vora. Si el lloc no es troba a la foto, va igualment on has clicat.
+
 ## v288
 - **«Una persona, descrita» sobre la foto de fons.** Mirant per una càmera amb la foto com a fons (v287), «Posa-la-hi» ja no demana clicar quan la frase diu un lloc que no és un seient de l'escena: busca a la frase el lloc (piscina, arbre, gespa, taula…, en català o castellà) i SAM 3 el troba a la foto. Segons la frase, tria el punt: «a la vora / al costat» = la vora més propera a la càmera, «dins» = el mig, «sobre» = la part de dalt, o si no, just davant. Des de la càmera de la foto, el punt es busca a la malla de l'escaneig (exacte, també amb «Apropa»), i la persona hi queda girada cap al lloc. Asseguda a la vora (de la piscina), té el maluc a l'alçada de la vora i una mica enrere, amb les cames per sobre de l'aigua. Si SAM 3 no troba el lloc, ho diu i pots clicar on va.
 

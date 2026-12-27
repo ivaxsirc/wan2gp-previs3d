@@ -8688,6 +8688,57 @@ class PrevisService:
                         mask |= np.asarray(labels) > 0
                     found[layer] = mask
                     job.update(text=f"Found: {layer}", progress=0.1 + 0.25 * (index + 1))
+            # v268 (the user: «is there no model that understands in 3D what the photo shows?»): MoGe-2 reads the photo in 3D (metres):
+            # the wall it faces is found as a plane; the façade is what lies on it or sits back from it (not Magic Mask's outline of «a
+            # house», which took half of it), its size in metres, and how deep its glass and its porch are; recesses Magic Mask missed
+            # become windows (or doors, standing on the ground)
+            measured = None
+            if self._has_model("moge2") is not False:
+                try:
+                    from . import facadedepth
+                    job.update(text="MoGe-2 reads the façade in 3D", progress=0.6)
+                    files = self._generate(job, {"model_type": "moge2", "prompt": "facade", "image_refs": [str(rgb_copy(self.store.resolve(scene_id, kept)))],
+                                                 "video_prompt_type": "I"}, 0.6, 0.78)
+                    plys = [path for path in files if path.suffix.lower() == ".ply"]
+                    if not plys:
+                        raise RuntimeError(f"no points ({', '.join(path.name for path in files)})")
+                    main = plys[0]
+                    points_file = next(iter(sorted(main.parent.glob(f"{main.stem}*points*.ply"))), main)
+                    points, shades = facadedepth.read_ply(points_file)
+                    camera = facadedepth.fit_camera(points, shades, rgb)
+                    grid = facadedepth.point_grid(points, camera, rgb.shape[1], rgb.shape[0], 320)
+                    normal, offset, on = facadedepth.front_plane(grid)
+                    extent = facadedepth.facade_extent(grid, normal, offset, on)
+                    face_full = cv2.resize(extent["mask"].astype(np.uint8), (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_NEAREST) > 0
+                    if face_full.sum() > 0.02 * face_full.size:
+                        found["Façana"] = face_full
+                        behind = cv2.resize(np.nan_to_num(extent["behind"], nan=-9).astype(np.float32), (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_NEAREST)
+                        # the recesses: set back 8 cm to 2 m inside the face, big enough for a window
+                        hollow = (face_full & (behind > 0.08) & (behind < 2.0)).astype(np.uint8)
+                        hollow = cv2.morphologyEx(hollow, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+                        count, labels, stats, _ = cv2.connectedComponentsWithStats(hollow)
+                        ys, _xs = np.nonzero(face_full)
+                        bottom = ys.max() if ys.size else rgb.shape[0]
+                        metres_per_pixel = extent["width_m"] / max(1, np.ptp(np.nonzero(face_full)[1]))
+                        added = 0
+                        for label in range(1, count):
+                            x, y, w, h, area = stats[label]
+                            if area * metres_per_pixel ** 2 < 0.25 or w * h > 0.5 * face_full.sum():
+                                continue
+                            if (found["Finestres"][y:y + h, x:x + w] | found["Portes"][y:y + h, x:x + w]).mean() > 0.3:
+                                continue  # Magic Mask has it
+                            kind = "Portes" if bottom - (y + h) < 0.05 * rgb.shape[0] else "Finestres"
+                            found[kind][y:y + h, x:x + w] = True
+                            added += 1
+                        depths = [d for d in (facadedepth.sits_back(extent["behind"], (stats[i][0] / rgb.shape[1], stats[i][1] / rgb.shape[0],
+                                  (stats[i][0] + stats[i][2]) / rgb.shape[1], (stats[i][1] + stats[i][3]) / rgb.shape[0])) for i in range(1, count)) if d and d < 0.8]
+                        measured = {"width_m": round(extent["width_m"], 2), "height_m": round(extent["height_m"], 2), "fov": round(camera["fov"], 1),
+                                    "recess_m": round(float(np.median(depths)), 2) if depths else None, "added": added}
+                        print(f"[Previs 3D] MoGe-2 façade: {measured}")
+                except Exception as error:  # noqa: BLE001 - Magic Mask's reading stands without it
+                    if job.cancelled:
+                        raise
+                    print(f"[Previs 3D] MoGe-2 could not read the façade in 3D ({error}): Magic Mask's outline is kept")
             if found["Façana"].sum() < 0.02 * found["Façana"].size:
                 raise RuntimeError("Magic Mask found no house in the photo: mark it yourself in Photoshop (a layer «Façana»).")
             # v267 (the user: «with DeepBump, as in v256»): the relief of the photo read by DeepBump (when downloaded), as a height: a
@@ -8756,7 +8807,7 @@ class PrevisService:
             psdlayers.write_psd(folder / target, layers)
             count = cv2.connectedComponents(doubtful)[0] - 1 if doubtful.any() else 0
             return {**self.facade_photo_read(scene_id, target), "psd": target, "facade_photo": True, "relief": height_map is not None,
-                    "doubtful": int(count)}
+                    "doubtful": int(count), "measured": measured}
 
         return self._start("facade", scene_id, "Façade marked on the photo", work)
 

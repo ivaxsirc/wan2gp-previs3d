@@ -1,5 +1,13 @@
 # Previs 3D: versions / versions
 
+## v268
+- **La façana llegida en 3D amb MoGe-2.** «Façana a partir d'una foto → La foto» ara, a més de Magic Mask, passa la foto per **MoGe-2** (el model d'«Escaneja un lloc» que, d'una sola foto, dona tot el que es veu en 3D i en metres). D'aquí Previs troba **la paret que mira la foto com un pla**, i:
+  - **la façana de debò**: el que hi ha sobre aquest pla o enfonsat fins a 1,5 m (porxo, vidres), en lloc del contorn de «casa» de Magic Mask, que a la teva foto n'agafava només la meitat;
+  - **la seva mida en metres** (amplada × alçada), que surt a la finestra;
+  - **quant entren els vidres**: el posa sol a «Quant entren els vidres i la fusta»;
+  - **les obertures que Magic Mask no ha vist**: els forats enfonsats de mida de finestra passen a ser finestres (o portes, si toquen a terra).
+  Si MoGe-2 no hi és o falla, es queda el que fa Magic Mask, com abans.
+
 ## v267
 - **Façana a partir d'una foto, sense haver de pintar el PSD primer.** A «Façana a partir d'una foto» hi ha **«Encara no tens el PSD? La foto (Magic Mask la marca)»**: tries la foto de la façana i Magic Mask hi troba la casa, les finestres i les portes. Surt directament a la mateixa finestra per revisar-ho (clicant una obertura la canvies: finestra → porta → res), i també el fitxer de Photoshop amb les capes «Façana», «Finestres» i «Portes» per si ho vols corregir i tornar-lo a triar.
 - **Amb DeepBump, si el tens descarregat (v256):** llegeix el relleu de la foto i en treu una alçada; una «finestra» que no queda enfonsada a la paret, sinó que en sobresurt, no es construeix i va a una capa a part, «Dubtoses», perquè la miris. Ull: DeepBump llegeix sobretot les ombres, i una cosa plana però fosca (un cartell fosc) li pot semblar enfonsada; la detecció de debò és la de Magic Mask.

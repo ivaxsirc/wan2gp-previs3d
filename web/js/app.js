@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '267';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '268';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -3378,7 +3378,13 @@ function facadePhotoDialog(given = null) {
       if (read.psd) {
         download.replaceChildren(h('a', {href: api.fileUrl(state.scene.id, read.psd), download: read.psd.split('/').pop(), class: 'button'}, t('Download the Photoshop file')), ' ',
           t('Marked by Magic Mask{relief}: put it right in Photoshop if needed and choose it above.', {relief: read.relief ? t(' and DeepBump') : ''}),
-          read.doubtful ? ' ' + t('{count} windows or doors that do not sit back in the wall (a sign, a reflection?) are on the layer «Dubtoses», not built: paint them on «Finestres» if they are.', {count: read.doubtful}) : '');
+          read.doubtful ? ' ' + t('{count} windows or doors that do not sit back in the wall (a sign, a reflection?) are on the layer «Dubtoses», not built: paint them on «Finestres» if they are.', {count: read.doubtful}) : '',
+          // v268: what MoGe-2 measured in 3D
+          read.measured ? h('div', {}, t('MoGe-2 read it in 3D: the façade is {width} × {height} m{recess}{added}.', {width: String(read.measured.width_m).replace('.', ','),
+            height: String(read.measured.height_m).replace('.', ','),
+            recess: read.measured.recess_m ? t('; its glass sits {metres} m back', {metres: String(read.measured.recess_m).replace('.', ',')}) : '',
+            added: read.measured.added ? t('; {count} openings found by their depth', {count: read.measured.added}) : ''})) : '');
+        if (read.measured?.recess_m) depthOf.value = String(read.measured.recess_m);
       }
       draw();
   };

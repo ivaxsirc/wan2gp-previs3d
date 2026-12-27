@@ -6,7 +6,7 @@
 
 ## Català
 
-> **Per provar-lo:** instal·la'l des de WanGP amb l'adreça d'aquesta pàgina (vegeu [Instal·lació](#instal·lació)). Les eines noves (postura d'una foto,
+> **Per provar-lo:** copia la carpeta `wan2gp-previs3d` dins de `plugins` de WanGP i reinicia'l. Les eines noves (postura d'una foto,
 > gent d'una foto, mobles d'una foto, moviment d'un vídeo, afinar amb ImageSR Flash, retocar a WanDini) necessiten **WanGP 24** o
 > posterior. És un projecte personal i no comercial, en proves: hi pot haver errors. ActionMesh V2, SAM 3D i altres models de WanGP
 > tenen llicències **només per a ús no comercial**. El cos humà ve de MakeHuman/MPFB2 (CC0).
@@ -21,14 +21,11 @@ anglès, perquè és com millor funcionen els models.
 
 ### Instal·lació
 
-1. A WanGP, obre **Apps & PlugIn Manager**.
-2. A **Install from URL**, enganxa `https://github.com/ivaxsirc/wan2gp-previs3d` i prem **Download and Install from URL**.
-3. Reinicia WanGP. Apareix la pestanya **Previs 3D** (també es pot obrir a pantalla completa a `/previs3d/`).
-4. Per muntar platons a partir d'una descripció cal **Deepy Prime** (Configuració > Deepy / Prompt Enhancer).
+1. Copia la carpeta `wan2gp-previs3d` dins de la carpeta `plugins` de WanGP.
+2. Reinicia WanGP. Apareix la pestanya **Previs 3D** (també es pot obrir a pantalla completa a `/previs3d/`).
+3. Per muntar platons a partir d'una descripció cal **Deepy Prime** (Configuració > Deepy / Prompt Enhancer).
 
-Les actualitzacions es fan des del mateix gestor. Si ja el tenies copiat a mà, esborra abans la carpeta `plugins/wan2gp-previs3d` (les escenes es conserven).
-
-Un cop instal·lat, l'editor no necessita internet: three.js va inclòs dins del plugin.
+No cal internet: three.js va inclòs dins del plugin.
 
 ### Com es treballa
 
@@ -129,7 +126,7 @@ el de reconstrucció, el de l'estructura (Z-Image ControlNet) i el que fa realis
 
 ## English
 
-> **To try it:** install it from WanGP with this page's address (see [Install](#install)). The newest tools (pose from a photo,
+> **To try it:** copy the `wan2gp-previs3d` folder into WanGP's `plugins` folder and restart WanGP. The newest tools (pose from a photo,
 > people from a photo, furniture from a photo, motion from a video, sharpening with ImageSR Flash, retouching in WanDini) need
 > **WanGP 24** or later. It is a personal, non-commercial project, still being tested: expect bugs. ActionMesh V2, SAM 3D and other
 > WanGP models are licensed for **non-commercial use only**. The human body comes from MakeHuman/MPFB2 (CC0).
@@ -143,14 +140,11 @@ which the models follow best.
 
 ### Install
 
-1. In WanGP, open **Apps & PlugIn Manager**.
-2. Under **Install from URL**, paste `https://github.com/ivaxsirc/wan2gp-previs3d` and click **Download and Install from URL**.
-3. Restart WanGP. A **Previs 3D** tab appears (full screen at `/previs3d/`).
-4. Laying out a set from a description needs **Deepy Prime** (Configuration > Deepy / Prompt Enhancer).
+1. Copy the `wan2gp-previs3d` folder into WanGP's `plugins` folder.
+2. Restart WanGP. A **Previs 3D** tab appears (full screen at `/previs3d/`).
+3. Laying out a set from a description needs **Deepy Prime** (Configuration > Deepy / Prompt Enhancer).
 
-Update it from the same manager. If you had copied it by hand, delete the `plugins/wan2gp-previs3d` folder first (your scenes are kept).
-
-Once installed, the editor needs no internet: three.js ships inside the plugin.
+No internet needed: three.js ships inside the plugin.
 
 ### Workflow
 

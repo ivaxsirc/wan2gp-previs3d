@@ -8937,8 +8937,41 @@ class PrevisService:
         read = [room for room in house["rooms"] if room not in kept]
         cell = max(1, int(round(per_metre * 0.05)))  # 5 cm cells for the rectangles
         found, used_names, joins = [], set(), []
+
+        def rect_mask(room: dict[str, Any]) -> tuple[slice, slice]:
+            return (slice(max(0, int(room["z"] * per_metre)), max(0, int((room["z"] + room["depth"]) * per_metre))),
+                    slice(max(0, int(room["x"] * per_metre)), max(0, int((room["x"] + room["width"]) * per_metre))))
+
+        # v257 (the user: «the walls in red are right, why does it make the plan wrong?»): a space with no wall between two rooms (the
+        # stairs open onto the landing, a kitchen onto the living room) was one room, named after the bigger: the landing became
+        # «Stairs (2)». A space that holds two or more rooms of Deepy's reading (each mostly inside it) is cut between them: each of its
+        # points goes to the room it lies in, or the nearest; the parts are named so, and stay open to each other.
+        spaces: list[tuple[np.ndarray, dict[str, Any] | None]] = []
         for label in keep_ids:
             region = grown == label
+            held = []
+            for room in read:
+                rows, cols = rect_mask(room)
+                own = float(max(1, (rows.stop - rows.start) * (cols.stop - cols.start)))
+                if room["width"] * room["depth"] >= 1.5 and float(region[rows, cols].sum()) / own > 0.5:
+                    held.append(room)
+            if len(held) < 2:
+                spaces.append((region, None))
+                continue
+            ys, xs = np.nonzero(region)
+            distance = np.stack([np.hypot(np.clip(xs / per_metre, room["x"], room["x"] + room["width"]) - xs / per_metre,
+                                          np.clip(ys / per_metre, room["z"], room["z"] + room["depth"]) - ys / per_metre) for room in held])
+            nearest = distance.argmin(axis=0)
+            pieces = []
+            for index, room in enumerate(held):
+                piece = np.zeros_like(region)
+                piece[ys[nearest == index], xs[nearest == index]] = True
+                spaces.append((piece, room))
+                pieces.append(room["room"])
+            for i, a in enumerate(pieces):
+                for b in pieces[i + 1:]:
+                    joins.append({"a": a, "b": b, "open": True, "split": True})
+        for region, forced in spaces:
             area = float(region.sum()) / (per_metre * per_metre)
             ys, xs = np.nonzero(region)
             if area < 1.5 or not len(xs) or min(xs.max() - xs.min(), ys.max() - ys.min()) < 0.9 * per_metre:
@@ -8959,9 +8992,9 @@ class PrevisService:
                      and (rect[2] - rect[0] + 1) * (rect[3] - rect[1] + 1) >= 0.5 * cells_per_metre ** 2] or rects[:1]  # no scraps through a window
             if not rects:
                 continue
-            # its name: the room Deepy read that lies most over it
-            best = max(read, key=overlap, default=None)
-            name = best["room"] if best is not None and overlap(best) > 0.15 else f"Habitació {len(found) + 1}"
+            # its name: the room Deepy read that lies most over it (or the one it was cut for)
+            best = forced if forced is not None else max(read, key=overlap, default=None)
+            name = best["room"] if best is not None and (forced is not None or overlap(best) > 0.15) else f"Habitació {len(found) + 1}"
             base, n = name, 2
             while name.casefold() in used_names:
                 name, n = f"{base} {n}", n + 1
@@ -8971,7 +9004,7 @@ class PrevisService:
                 part = {"room": name if not index else f"{name} ({index + 1})", "x": round(float(c0 * cell / per_metre), 3), "z": round(float(r0 * cell / per_metre), 3),
                         "width": round(float((c1 - c0 + 1) * cell / per_metre), 3), "depth": round(float((r1 - r0 + 1) * cell / per_metre), 3),
                         "placed": True, "from_walls": True}
-                if best is not None and overlap(best) > 0.15:
+                if best is not None and (forced is not None or overlap(best) > 0.15):
                     part.update({key: best[key] for key in ("ground", "floor_level", "ceiling", "void") if key in best})
                 parts.append(part)
             for i, a in enumerate(parts):

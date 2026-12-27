@@ -1,3 +1,7 @@
+# Internal notes and test tools: not published
+TRASPAS.md
+tools/pose_ik.py
+tools/anim_glb.py
+tools/sceneobj_test.py
 __pycache__/
 *.pyc
-TRASPAS.md

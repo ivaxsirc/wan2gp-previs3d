@@ -800,6 +800,8 @@ const CA = {
   'Hob': 'Fogons',
   'Kitchen sink': 'Pica de cuina',
   'Glass partition': 'Mampara de vidre',
+  'Only the PSD\'s walls, as drawn…': 'Només les parets del PSD, tal com són…',
+  'The walls of the PSD built exactly as they are drawn in red (its doors and windows from its layers), with no rooms found: the furniture comes after': 'Les parets del PSD construïdes exactament com estan dibuixades en vermell (les portes i finestres de les seves capes), sense buscar habitacions: els mobles van després',
   'Relief of the textures': 'Relleu de les textures',
   'Simple: from the picture\'s light and dark (no download)': 'Simple: a partir dels clars i foscos de la imatge (sense descàrrega)',
   'DeepBump: a network that reads the relief (GPL-3, downloaded apart)': 'DeepBump: una xarxa que llegeix el relleu (GPL-3, es descarrega a part)',

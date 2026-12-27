@@ -14,11 +14,10 @@ It is a personal, non-commercial project and is still being tested: expect bugs,
 
 ### 1. Install
 
-1. In WanGP, open **Apps & PlugIn Manager**.
-2. Under **Install from URL**, paste `https://github.com/ivaxsirc/wan2gp-previs3d` and click **Download and Install from URL**.
-3. Restart WanGP. A **Previs 3D** tab appears. If you had copied it by hand, delete the `plugins/wan2gp-previs3d` folder first (your scenes are kept).
-4. The newest tools (marked **WanGP 24** below) need WanGP 24 or later. Everything else works on older versions.
-5. The first time you use a model, WanGP downloads it. That first run is slower.
+1. Copy the `wan2gp-previs3d` folder into WanGP's `plugins` folder.
+2. Restart WanGP. A **Previs 3D** tab appears.
+3. The newest tools (marked **WanGP 24** below) need WanGP 24 or later. Everything else works on older versions.
+4. The first time you use a model, WanGP downloads it. That first run is slower.
 
 ### 2. The screen
 
@@ -126,11 +125,10 @@ serveixen com a fotograma d'inici o de final per a vídeo, o es poden enviar a S
 
 ### 1. Instal·lació
 
-1. A WanGP, obre **Apps & PlugIn Manager**.
-2. A **Install from URL**, enganxa `https://github.com/ivaxsirc/wan2gp-previs3d` i prem **Download and Install from URL**.
-3. Reinicia WanGP. Apareix una pestanya **Previs 3D**. Si ja el tenies copiat a mà, esborra abans la carpeta `plugins/wan2gp-previs3d` (les escenes es conserven).
-4. Les eines més noves (marcades amb **WanGP 24**) necessiten WanGP 24 o posterior. La resta funciona amb versions anteriors.
-5. La primera vegada que facis servir un model, WanGP el descarrega. Aquella primera vegada triga més.
+1. Copia la carpeta `wan2gp-previs3d` dins de la carpeta `plugins` de WanGP.
+2. Reinicia WanGP. Apareix una pestanya **Previs 3D**.
+3. Les eines més noves (marcades amb **WanGP 24**) necessiten WanGP 24 o posterior. La resta funciona amb versions anteriors.
+4. La primera vegada que facis servir un model, WanGP el descarrega. Aquella primera vegada triga més.
 
 ### 2. La pantalla
 

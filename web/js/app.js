@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '257';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '258';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -4846,6 +4846,9 @@ function houseReviewDialog(floorsIn, params = {}) {
           }});
           return h('span', {}, input, h('button', {class: 'plain', type: 'button', title: t('The structure file put right: its walls and limits become this storey\u2019s, its marks the doors, windows and glass, and the rooms are found between them.'), onclick: () => input.click()}, t('Structure put right…')));
         })(),
+        // v258 (the user: «I want the 3D walls exactly as the red of the PSD, the rooms do not matter»): the walls built as drawn
+        h('button', {class: 'plain', type: 'button', title: t('The walls of the PSD built exactly as they are drawn in red (its doors and windows from its layers), with no rooms found: the furniture comes after'),
+          onclick: () => drawnWallsDialog()}, t('Only the PSD\'s walls, as drawn…')),
         floors[current].beforeWalls ? h('button', {class: 'plain', type: 'button', onclick: () => {
           floors[current].house = floors[current].beforeWalls;
           delete floors[current].beforeWalls;

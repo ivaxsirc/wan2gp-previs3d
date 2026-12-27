@@ -71,6 +71,24 @@ def proposed_walls(rgb: np.ndarray, density: float = 0.55) -> np.ndarray:
     return keep
 
 
+def mend(line: np.ndarray) -> np.ndarray:
+    """v258 (the user: «the walls must be respected 100%»): a wall painted in broken strokes (a dry brush, a pen run fast, a layer
+    read back with soft edges) was many crumbs, and the small ones were dropped: the bathroom lost its wall. The breaks along a wall,
+    a few pixels long (far less than a door), are closed along it; then specks with no wall near are taken away."""
+    span = max(5, int(round(max(line.shape) / 90)))
+    mended = line.copy()
+    for kernel in (np.ones((1, span), np.uint8), np.ones((span, 1), np.uint8)):
+        mended = cv2.bitwise_or(mended, cv2.morphologyEx(line, cv2.MORPH_CLOSE, kernel))
+    # each wall a little fuller where its stroke is thin, thin crumbs joined to it
+    mended = cv2.morphologyEx(mended, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((mended > 0).astype(np.uint8), connectivity=8)
+    least = max(6, span * span // 2)
+    for index in range(1, count):
+        if stats[index, cv2.CC_STAT_AREA] < least and max(stats[index, cv2.CC_STAT_WIDTH], stats[index, cv2.CC_STAT_HEIGHT]) < span * 2:
+            mended[labels == index] = 0
+    return mended
+
+
 def solid_walls(line: np.ndarray) -> np.ndarray:
     """Outlined walls filled. Everything the outside cannot reach is filled, then the rooms closed all round (no door drawn in them)
     are taken out again: a wall is thin, a room is not."""
@@ -460,7 +478,7 @@ def estimate_scale(gaps: list[dict[str, Any]], size: tuple[int, int]) -> float:
 def read_drawing(rgba: np.ndarray, plan: np.ndarray | None = None) -> dict[str, Any]:
     """Everything the user checks before the walls are built: the boxes, the gaps and a first scale, in the drawing's pixels. With the
     plan under the walls, a gap across the stairs is not taken for a door."""
-    line = drawn_mask(rgba)
+    line = mend(drawn_mask(rgba))
     if not line.any():
         raise ValueError("Nothing is drawn on the walls' layer.")
     solid = solid_walls(line)

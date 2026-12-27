@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '290';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '291';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -8164,17 +8164,17 @@ async function realisticDialog(frame) {
         ['posestudio', t('PoseStudio LoRA: the person in the figure\u2019s pose')], ['h3', t('P-H3-Image')]]
         .map(([value, label]) => h('option', {value, selected: value === (state.status?.config?.people_method || 'auto')}, label)));
     poseRow.append(fieldRow(t('People drawn with'), method));
-    if (state.status?.anyangle_lora) {  // v239: as AnyAngle Studio does
-      poseRow.append(h('p', {class: 'note'}, t('With Qwen Image 2.1 and the AnyAngle LoRA, as AnyAngle Studio does.')));
-      return;
-    }
+    // v291: both LoRAs shown, each installed or with its button (with AnyAngle here, PoseStudio's button was never shown)
     const busy = state.jobs.some((job) => job.kind === 'lora' && ['queued', 'running'].includes(job.status));
-    poseRow.append(h('p', {class: 'note'}, t('Best with the AnyAngle LoRA (Qwen Image 2.1, the same as AnyAngle Studio).')),
-      h('button', {class: 'plain', disabled: busy, onclick: async () => {
-        try { const job = await api.installAnyangle(state.scene.id); state.jobs.push(job); renderJobs(); pollJobs(); renderPoseRow(); } catch (error) { fail(error); }
-      }}, busy ? t('Downloading…') : t('Download the AnyAngle LoRA')));
+    if (state.status?.anyangle_lora) poseRow.append(h('p', {class: 'note'}, t('AnyAngle LoRA: installed (it keeps the photo\'s pose: for people standing).')));
+    else {
+      poseRow.append(h('p', {class: 'note'}, t('Best with the AnyAngle LoRA (Qwen Image 2.1, the same as AnyAngle Studio).')),
+        h('button', {class: 'plain', disabled: busy, onclick: async () => {
+          try { const job = await api.installAnyangle(state.scene.id); state.jobs.push(job); renderJobs(); pollJobs(); renderPoseRow(); } catch (error) { fail(error); }
+        }}, busy ? t('Downloading…') : t('Download the AnyAngle LoRA')));
+    }
     if (state.status?.pose_lora) {
-      poseRow.append(h('p', {class: 'note'}, t('With the PoseStudio LoRA (Qwen Image 2.1).')));
+      poseRow.append(h('p', {class: 'note'}, t('PoseStudio LoRA: installed (it takes the figure\'s pose: sitting, lying…).')));
       return;
     }
     const working = busy;
@@ -8546,6 +8546,16 @@ function settingsDialog() {
       : h('button', {class: 'plain small', type: 'button', onclick: async () => {
         if (!state.scene) { toast(t('Open a set first.'), 'error'); return; } try { const job = await api.installDeepbump(state.scene.id); state.jobs.push(job); renderJobs(); pollJobs(); toast(t('Downloading DeepBump…')); } catch (error) { fail(error); }
       }}, t('Download DeepBump'))), t('The relief and shine of a material from a photo (wood, brick, fabric) on the clay. DeepBump is by Hugo Tini, GPL-3: it is not part of the plugin, it is downloaded here apart.')),
+    // v291: the people's LoRAs, here too (the realistic dialog shows them only for a frame with people with a photo)
+    fieldRow(t('People from their photo'), h('div', {},
+      ...[['anyangle_lora', t('AnyAngle LoRA'), (id) => api.installAnyangle(id), t('keeps the photo\'s pose: people standing')],
+        ['pose_lora', t('PoseStudio LoRA'), (id) => api.installPoseLora(id), t('takes the figure\'s pose: sitting, lying…')]].map(([key, label, install, what]) =>
+        h('div', {style: 'margin:2px 0'}, h('b', {}, label), ' ', h('span', {class: 'note'}, `(${what}) `),
+          state.status?.[key] ? h('span', {class: 'note'}, t('installed')) : h('button', {class: 'plain small', type: 'button', onclick: async () => {
+            if (!state.scene) { toast(t('Open a set first.'), 'error'); return; }
+            try { const job = await install(state.scene.id); state.jobs.push(job); renderJobs(); pollJobs(); toast(t('Downloading {name}…', {name: label})); } catch (error) { fail(error); }
+          }}, t('Download'))))),
+      t('For the realistic picture of the people who have a real photo: each one is drawn again from the photo. With both, «auto» takes PoseStudio for people not standing.')),
     h('p', {class: 'note'}, t('Deepy: {state}.', {state: state.status?.deepy?.available ? t('ready ({type})', {type: state.status.deepy.type}) : state.status?.deepy?.reason || t('not available')})),
     h('div', {class: 'buttons'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', onclick: async () => {
       try {

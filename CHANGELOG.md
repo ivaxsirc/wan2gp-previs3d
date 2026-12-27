@@ -1,5 +1,9 @@
 # Previs 3D: versions / versions
 
+## v291
+- **El botó del LoRA de PoseStudio ja surt.** Al diàleg «Realista», si ja tenies el LoRA d'AnyAngle, el de PoseStudio no s'ensenyava mai. Ara surten tots dos, cadascun instal·lat o amb el seu botó.
+- **A Models, «Persones a partir de la seva foto»:** el LoRA d'AnyAngle (conserva la postura de la foto: persones dretes) i el de PoseStudio (agafa la postura de la figura: asseguda, estirada…), cadascun amb «Baixa» o «instal·lat». Amb tots dos, «auto» fa servir PoseStudio per a les persones que no estan dretes.
+
 ## v290
 - **Una persona asseguda continua asseguda al realista.** Quan una figura té foto real, el pas «persones» la torna a dibuixar a partir de la foto. En mode «auto», sense el LoRA de PoseStudio, ho feia AnyAngle, que només gira la foto cap a la càmera i en conserva la postura (dreta). Ara, si la figura no està dreta (asseguda, estirada, agenollada, ajupida), la dibuixa PoseStudio si hi és o, si no, P-H3-Image, que agafa la postura del maniquí i la cara i la roba de la foto. Si a Models has triat AnyAngle a mà, el log avisa que per a aquesta postura cal «auto», PoseStudio o P-H3.
 

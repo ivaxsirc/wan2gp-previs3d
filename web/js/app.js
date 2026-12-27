@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '274';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '276';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -2338,11 +2338,51 @@ function scanDialog() {
   model.addEventListener('change', refresh);
   size.addEventListener('change', refresh);
   refresh();
-  // v273 (OpenPersonGS's idea, for a building): from one photo, a video model moves the camera round the house; the video comes here
+  // v273 (OpenPersonGS's idea, for a building): from one photo, a video model moves the camera round the house. v275: 720p or 1080p,
+  // and the frames taken from it (6, 8 or 16, no repeats) shown to keep, remove or add to, and sent instead of the video
   const orbitPhoto = h('input', {type: 'file', accept: 'image/*'});
   const orbitWay = h('select', {}, h('option', {value: 'arc'}, t('A quarter turn each way (only what the photo shows: more faithful)')),
     h('option', {value: 'full'}, t('A whole turn (the sides and back are invented)')));
+  const orbitSize = h('select', {}, ['720p', '1080p'].map((value) => h('option', {value, selected: value === (state.status?.config?.turnaround_resolution || '720p')}, value)));
+  const orbitCount = h('select', {}, [6, 8, 16].map((value) => h('option', {value, selected: value === 8}, t('{n} photos', {n: value}))));  // how many each time (added)
   const orbitNote = h('p', {class: 'note'});
+  const orbitGallery = h('div', {style: 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px'});
+  const orbitAdd = h('input', {type: 'file', multiple: true, accept: 'image/*', hidden: true});
+  const useVideo = h('input', {type: 'checkbox'});
+  const orbit = {video: '', picks: []};  // picks: {file, url}
+  const showPicks = () => {
+    orbitGallery.replaceChildren(...orbit.picks.map((pick, index) => h('div', {style: 'position:relative'},
+      h('img', {src: pick.url, alt: '', style: 'height:78px;border-radius:4px;display:block'}),
+      h('button', {type: 'button', class: 'plain', title: t('Remove'), style: 'position:absolute;top:2px;right:2px;padding:0 6px;line-height:20px',
+        onclick: () => { orbit.picks.splice(index, 1); showPicks(); }}, '✕'))),
+      h('button', {type: 'button', class: 'plain', style: 'height:78px', onclick: () => orbitAdd.click()}, '+ ' + t('Add photos')));
+    orbitPickNote.textContent = orbit.picks.length ? t('{n} photos will be reconstructed. Remove any repeated or blurred one with ✕.', {n: orbit.picks.length}) : '';
+  };
+  const orbitPickNote = h('p', {class: 'note'});
+  orbitAdd.addEventListener('change', () => {
+    for (const file of orbitAdd.files) orbit.picks.push({file, url: URL.createObjectURL(file)});
+    orbitAdd.value = '';
+    showPicks();
+  });
+  // v276: frames are added to the photos already there (never replace them); each keeps its place in the video, in order
+  const addPicks = async (views) => {
+    const added = await Promise.all(views.map(async (view) => {
+      const blob = await (await fetch(api.fileUrl(state.scene.id, view))).blob();
+      const frame = Number(view.match(/_f(\d+)_/)?.[1] ?? -1);
+      return {file: new File([blob], view.split('/').pop(), {type: 'image/jpeg'}), url: URL.createObjectURL(blob), frame};
+    }));
+    const own = orbit.picks.filter((pick) => !(pick.frame >= 0));
+    orbit.picks = [...orbit.picks.filter((pick) => pick.frame >= 0), ...added].sort((a, b) => a.frame - b.frame).concat(own);
+    showPicks();
+  };
+  const taken = () => orbit.picks.filter((pick) => pick.frame >= 0).map((pick) => pick.frame);
+  const againButton = h('button', {type: 'button', class: 'plain', hidden: true, onclick: async () => {
+    try {
+      againButton.disabled = true;
+      await addPicks((await api.orbitFrames(state.scene.id, orbit.video, Number(orbitCount.value), taken())).views);
+    } catch (error) { fail(error); }
+    againButton.disabled = false;
+  }}, t('Add more from the video'));
   const orbitButton = h('button', {class: 'plain', type: 'button', onclick: async () => {
     const photo = orbitPhoto.files?.[0];
     if (!photo) { toast(t('Choose the photo of the building first.'), 'error'); return; }
@@ -2350,34 +2390,41 @@ function scanDialog() {
     orbitNote.textContent = t('The camera goes round the building in a video (FastH3 / H3): a few minutes…');
     try {
       await save();
-      const job = await api.turnaround(state.scene.id, photo, orbitWay.value);
+      const job = await api.turnaround(state.scene.id, photo, orbitWay.value, orbitSize.value);
       state.jobs.push(job);
       renderJobs();
       pollJobs();
       const done = await waitForJob(job.id);
       if (done.status !== 'done' || !done.result?.video) throw new Error(done.error || t('The video could not be made.'));
-      const blob = await (await fetch(api.fileUrl(state.scene.id, done.result.video))).blob();
-      const list = new DataTransfer();
-      list.items.add(new File([blob], done.result.video.split('/').pop(), {type: blob.type || 'video/mp4'}));
-      files.files = list.files;
+      orbit.video = done.result.video;
+      againButton.hidden = false;
       if (name.value === t('Location scan')) name.value = photo.name.replace(/\.[^.]+$/, '');
-      orbitNote.replaceChildren(t('The video is in «Photos or video». Look at it first: if the house changes shape, make it again. Then choose LingBot or WorldMirror and press Reconstruct.'), ' ',
-        h('a', {href: api.fileUrl(state.scene.id, done.result.video), target: '_blank'}, t('See the video')), h('br'),
-        ...(done.result.views || []).map((view) => h('img', {src: api.fileUrl(state.scene.id, view), alt: '', style: 'height:60px;margin:4px 4px 0 0;border-radius:3px'})));
+      orbitNote.replaceChildren(t('Look at the video first: if the house changes shape, make it again. Then choose LingBot or WorldMirror and press Reconstruct.'), ' ',
+        h('a', {href: api.fileUrl(state.scene.id, done.result.video), target: '_blank'}, t('See the video')));
+      orbit.picks = orbit.picks.filter((pick) => !(pick.frame >= 0));  // a new video: its frames instead of the old video's
+      await addPicks((await api.orbitFrames(state.scene.id, orbit.video, Number(orbitCount.value))).views);
     } catch (error) { orbitNote.textContent = ''; fail(error); }
     orbitButton.disabled = false;
   }}, t('Make the video'));
   const orbitBox = h('details', {}, h('summary', {}, t('Only one photo of a building? A video model goes round it for you')),
     h('p', {class: 'note'}, t('As OpenPersonGS does with people: the video model (the one in Models → «Turnaround video model») moves the camera round the house of the photo, and the video gives LingBot or WorldMirror many views. Best with a photo of a corner, two sides in view.')),
-    fieldRow(t('Photo of the building'), orbitPhoto), fieldRow(t('Camera'), orbitWay), h('div', {}, orbitButton), orbitNote);
+    fieldRow(t('Photo of the building'), orbitPhoto), fieldRow(t('Camera'), orbitWay), fieldRow(t('Video'), orbitSize),
+    fieldRow(t('Photos from the video'), h('div', {}, orbitCount, ' ', againButton)),
+    h('div', {}, orbitButton), orbitNote, orbitGallery, orbitAdd, orbitPickNote,
+    h('label', {class: 'check'}, useVideo, ' ', t('Send the whole video instead of these photos')));
   openDialog(h('h3', {}, t('Scan a place')),
     h('p', {class: 'note'}, t('Give overlapping photos of one place, taken while walking around it, or a slow video of it. Nothing in the place should move. The scan becomes a point cloud you can build the set around; a relative-scale scan needs one measurement to get its real size.')),
     orbitBox, fieldRow(t('Photos or video'), files), fieldRow(t('Reconstruction'), model), sizeRow, advice, fieldRow(t('Name'), name),
     h('div', {class: 'buttons'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', onclick: async () => {
-      if (!files.files.length) { toast(t('Choose the photos or the video first.'), 'error'); return; }
+      let chosen = [...files.files];
+      if (orbit.video && useVideo.checked) {  // v275: the orbit video itself
+        const blob = await (await fetch(api.fileUrl(state.scene.id, orbit.video))).blob();
+        chosen = [new File([blob], orbit.video.split('/').pop(), {type: blob.type || 'video/mp4'}), ...chosen];
+      } else if (orbit.picks.length) chosen = [...orbit.picks.map((pick) => pick.file), ...chosen];
+      if (!chosen.length) { toast(t('Choose the photos or the video first.'), 'error'); return; }
       try {
         await save();
-        const job = await api.scan(state.scene.id, [...files.files], model.value, name.value, size.value);
+        const job = await api.scan(state.scene.id, chosen, model.value, name.value, size.value);
         closeDialog();
         state.jobs.push(job);
         renderJobs();

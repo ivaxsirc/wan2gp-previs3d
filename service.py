@@ -5642,7 +5642,49 @@ class PrevisService:
                  "nothing in the scene moves, clear daylight. Silent."),
     }
 
-    def turnaround(self, scene_id: str, photo: Path, kind: str = "person") -> dict[str, Any]:
+    def _spread_frames(self, scene_id: str, frames: list, count: int, stem: str, taken: list[int] | None = None) -> list[str]:
+        """v275: `count` frames spread over the video, none a repeat of one already taken (the arc camera passes the start twice and
+        often ends where it began): a frame too like a kept one (small, grey, mean difference) gives way to the next one along."""
+        import cv2
+        small = [cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (64, 36)).astype(np.float32) for frame in frames]
+        candidates = np.linspace(0, len(frames) - 1, max(count * 4, count)).round().astype(int)
+        # v276: `taken` are frames already among the photos (more are added, none like them)
+        before = [int(index) for index in (taken or []) if 0 <= int(index) < len(frames)]
+        kept: list[int] = list(before)
+        goal = len(before) + count
+        for limit in (14.0, 9.0, 5.0, 0.0):  # loosen if the video moves too little to give that many different frames
+            for wanted in np.linspace(0, len(frames) - 1, goal):
+                if len(kept) >= goal:
+                    break
+                for index in sorted(candidates, key=lambda value: abs(value - wanted)):
+                    if index not in kept and all(np.abs(small[index] - small[other]).mean() > limit for other in kept):
+                        kept.append(int(index))
+                        break
+            if len(kept) >= goal:
+                break
+        views = []
+        for index in sorted(set(kept) - set(before)):
+            path = self.store.folder(scene_id) / "plates" / f"orbit_{object_key(stem)}_f{index:04d}_{uuid.uuid4().hex[:5]}.jpg"
+            cv2.imwrite(str(path), frames[index], [cv2.IMWRITE_JPEG_QUALITY, 94])
+            views.append(f"plates/{path.name}")
+        return views
+
+    def orbit_frames(self, scene_id: str, video: str, count: int, taken: list[int] | None = None) -> dict[str, Any]:
+        """v275: the frames of a building's orbit video again, as many as asked (6, 8, 16…)."""
+        import cv2
+        capture = cv2.VideoCapture(str(self.store.resolve(scene_id, video)))
+        frames = []
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                break
+            frames.append(frame)
+        capture.release()
+        if not frames:
+            raise ValueError("The video could not be read.")
+        return {"views": self._spread_frames(scene_id, frames, max(1, min(64, int(count))), Path(video).stem, taken)}
+
+    def turnaround(self, scene_id: str, photo: Path, kind: str = "person", resolution: str = "") -> dict[str, Any]:
         building = kind in self.ORBIT_PROMPTS
         kept = self.store.keep_file(scene_id, photo, "plates", f"turn_{photo.stem}")
         source = self.store.resolve(scene_id, kept)
@@ -5653,7 +5695,7 @@ class PrevisService:
             model = self._turnaround_model(str(config.get("turnaround_model") or "auto").strip())
             names = dict(self._wangp_models())
             fast = any(word in f"{model} {names.get(model, '')}".lower() for word in ("fast", "8-step", "8step", "distill"))
-            size = "1080x1920" if str(config.get("turnaround_resolution")) == "1080p" else "720x1280"
+            size = "1080x1920" if str(resolution or config.get("turnaround_resolution")) == "1080p" else "720x1280"
             if building:  # a house is wide: the frame lies down, and the scan wants more frames (H3: blocks of 17, +5)
                 size = "x".join(reversed(size.split("x")))
             # H3 makes its length in blocks of 17 frames (+5): 124 frames, about five seconds at 24 per second, as OpenPersonGS
@@ -5684,13 +5726,8 @@ class PrevisService:
             capture.release()
             if len(frames) < 8:
                 raise RuntimeError("The turnaround video has too few frames.")
-            if building:  # the video itself goes to Scan a place; a few of its frames to look at
-                views = []
-                for index in range(6):
-                    path = self.store.folder(scene_id) / "plates" / f"orbit_{object_key(photo.stem)}_{index}_{uuid.uuid4().hex[:5]}.jpg"
-                    cv2.imwrite(str(path), frames[min(len(frames) - 1, round(index * (len(frames) - 1) / 5))])
-                    views.append(f"plates/{path.name}")
-                return {"video": kept_video, "views": views, "model": model, "kind": kind}
+            if building:  # the video goes to Scan a place, or the frames picked from it (v275: as many as asked, no repeats)
+                return {"video": kept_video, "views": self._spread_frames(scene_id, frames, 8, photo.stem), "model": model, "kind": kind}
             # a whole turn over the video: front, right side, back, left side a quarter apart (the last frame is the front again)
             span = len(frames) - 1
             views = []

@@ -323,13 +323,23 @@ def create_app(service) -> FastAPI:
         return service.model_from_photo(scene_id, object_id, how if how in ("auto", "object", "place") else "auto")
 
     @app.post("/api/scenes/{scene_id}/turnaround")
-    async def turnaround(scene_id: str, photo: UploadFile = File(...), kind: str = Form("person")):
+    async def turnaround(scene_id: str, photo: UploadFile = File(...), kind: str = Form("person"), resolution: str = Form("")):
         """v262: one photo of a person turned round on the spot by a video model; its four views a quarter turn apart."""
         path = _temporary(photo, PICTURES)
         try:
-            return await run_in_threadpool(service.turnaround, scene_id, path, kind if kind in ("arc", "full") else "person")
+            return await run_in_threadpool(service.turnaround, scene_id, path, kind if kind in ("arc", "full") else "person",
+                                           resolution if resolution in ("720p", "1080p") else "")
         finally:
             path.unlink(missing_ok=True)
+
+    @app.post("/api/scenes/{scene_id}/orbit-frames")
+    async def orbit_frames(scene_id: str, video: str = Form(...), count: int = Form(8), taken: str = Form("")):
+        """v275: the frames of a building's orbit video, as many as asked."""
+        try:
+            return await run_in_threadpool(service.orbit_frames, scene_id, video, count,
+                                           [int(part) for part in taken.split(",") if part.strip().isdigit()])
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
 
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/character")
     async def character(scene_id: str, object_id: str, photos: list[UploadFile] = File(...), apart: bool = Form(True)):

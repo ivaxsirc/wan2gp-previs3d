@@ -1,5 +1,13 @@
 # Previs 3D: versions / versions
 
+## v276
+- **Les fotos del vídeo s'afegeixen, no se substitueixen.** «Afegeix-ne més del vídeo» suma 6, 8 o 16 fotos noves a les que ja tens (cap igual a les que hi ha, ni a les que has esborrat i tornes a tenir), ordenades segons on surten al vídeo; les teves fotos («+ Afegeix fotos») es queden al final. Un vídeo nou substitueix només les fotos del vídeo anterior.
+
+## v275
+- **Vídeo de la casa a 720p o 1080p**, triat al mateix apartat (surt el de Models per defecte).
+- **Les fotos del vídeo, a la teva mida.** Tries quantes en vols treure (6, 8 o 16) i «Torna-les a treure del vídeo» les refà sense tornar a fer el vídeo. Ja no surten repetides: si una s'assembla massa a una que ja hi és (la càmera d'anar i tornar passa dues vegades pel principi), se'n pren una del costat. Cada foto té una ✕ per treure-la, i «+ Afegeix fotos» hi suma les teves.
+- **Reconstrueix fa servir aquestes fotos** (abans el vídeo s'havia de posar al camp «Fotos o vídeo» i de vegades no hi quedava). Si ho prefereixes, una casella envia el vídeo sencer en lloc de les fotos.
+
 ## v274
 - **El vídeo del gir ja no tria un model que no tens.** «auto» agafava «MiniMax H3 Ref2VA Pruned Singularity v1.3» (va abans per ordre alfabètic), que és a la llista però no té el fitxer descarregat ni cap adreça per baixar-lo, i WanGP fallava. Ara: primer FastH3 Omni (`minimax_h3_fasth3_omni`), després qualsevol altre Ref2VA; dins de cada grup, el que ja té els pesos a ckpts abans que el que s'ha de baixar, i mai un sense fitxer ni adreça. La versió NVFP4 queda fora (no va a la RTX 4090).
 

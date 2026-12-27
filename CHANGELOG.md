@@ -1,5 +1,8 @@
 # Previs 3D: versions / versions
 
+## v266
+- **Ajustar la planta amb fletxes, veient la de sota.** «Mou la planta…» ja no obre una finestra que tapa la vista: obre una barra sota el selector de plantes amb **← →** (esquerra, dreta), **↑ ↓** (endarrere, endavant), **⤒ ⤓** (amunt, avall) i **− +** (més petita, més gran), i el **pas** de cada clic (1 cm, 5 cm, 10 cm, 50 cm, 1 m). Mentre l'ajustes, les plantes de sota es veuen («Amb les de sota» s'activa sol), així la pots encaixar a ull. «Exacte…» obre els números com abans, i «Fet» tanca la barra.
+
 ## v265
 - **Moure o escalar una planta sencera.** Tria la planta al selector de plantes (a dalt de la llista d'objectes) i prem **«Mou la planta…»**: a la dreta/esquerra, endavant/endarrere, amunt/avall (en metres) i l'escala (%). Tot el que hi ha es mou alhora: parets, terres, portes, finestres, mobles i persones. L'escala estira les parets i els terres en planta (no l'alçada de les parets, ni la mida dels mobles, que només es mouen). Si la planta és de parets dibuixades, els mobles que hi posis després a partir del plànol aniran al seu lloc nou.
 - **Veure l'interior des de la vista lliure.** Al mateix lloc: **«Sense sostres»** treu els sostres, les teulades i els terres de les plantes que en tenen una a sota; i, amb una planta triada, **«Amb les de sota»** mostra també les plantes de sota, com una casa de nines (la triada es veu des de dalt, sense sostre).

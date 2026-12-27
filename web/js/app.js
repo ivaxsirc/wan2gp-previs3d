@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '265';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '266';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -289,6 +289,36 @@ function levelName(level) {
 const sceneRooms = () => [...new Set((state.scene?.objects || []).map((item) => item.room).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
 // What the free view leaves out while editing: the floors above the one chosen, and the rooms put away.
+// v266: the storey nudged in steps while it is seen over the ones below: each press moves it at once
+let storeyBusy = false;
+function storeyNudgeBar(level) {
+  const step = h('select', {title: t('Step')}, [['0.01', '1 cm'], ['0.05', '5 cm'], ['0.1', '10 cm'], ['0.5', '50 cm'], ['1', '1 m']]
+    .map(([value, label]) => h('option', {value, selected: value === (state.storeyStep || '0.05')}, label)));
+  step.addEventListener('change', () => { state.storeyStep = step.value; });
+  const nudge = (dx, dy, dz, grow = 0) => async () => {
+    if (storeyBusy) return;
+    storeyBusy = true;
+    const amount = Number(step.value) || 0.05;
+    try {
+      await save();
+      await api.storeyMove(state.scene.id, level, dx * amount, dy * amount, dz * amount, 1 + grow * Math.min(0.05, amount / 10));
+      const fresh = await api.scene(state.scene.id);
+      adoptServerScene(fresh.scene);
+      renderAll();
+    } catch (error) { fail(error); }
+    storeyBusy = false;
+  };
+  const button = (label, title, action) => h('button', {class: 'plain small', type: 'button', title, onclick: action}, label);
+  return h('div', {class: 'solo-bar', style: 'flex-wrap:wrap;gap:4px'},
+    h('span', {}, t('Move it:')),
+    button('←', t('Left'), nudge(-1, 0, 0)), button('→', t('Right'), nudge(1, 0, 0)),
+    button('↑', t('Backward'), nudge(0, 0, -1)), button('↓', t('Forward'), nudge(0, 0, 1)),
+    button('⤒', t('Up'), nudge(0, 1, 0)), button('⤓', t('Down'), nudge(0, -1, 0)),
+    button('−', t('Smaller'), nudge(0, 0, 0, -1)), button('+', t('Bigger'), nudge(0, 0, 0, 1)),
+    step, button(t('Exact…'), t('Type the distances and the scale'), () => storeyMoveDialog(level)),
+    h('button', {class: 'primary small', type: 'button', onclick: () => { state.storeyMoving = null; renderPanels(); }}, t('Done')));
+}
+
 // v265: a whole storey moved (right/left, forward/back, up/down) and scaled across, all its pieces together
 function storeyMoveDialog(level) {
   const field = (value, step) => h('input', {type: 'number', class: 'field', value, step, style: 'width:7em'});
@@ -751,11 +781,18 @@ function renderOutliner() {
       levels.map((level) => h('option', {value: level.id, selected: state.levelFilter === level.id}, levelName(level)))),
     h('button', {class: 'plain small', title: t('Add a floor 3 m above the top one'), onclick: addLevel}, t('+ Floor')),
     // v265: the whole storey moved or scaled; and the house seen inside (the storeys under the chosen one, no ceilings)
-    state.levelFilter !== 'all' ? h('button', {class: 'plain small', title: t('Move or scale everything on this storey together'), onclick: () => storeyMoveDialog(state.levelFilter)}, t('Move the storey…')) : null,
+    state.levelFilter !== 'all' ? h('button', {class: `${state.storeyMoving === state.levelFilter ? 'primary' : 'plain'} small`, title: t('Move or scale everything on this storey together'),
+      onclick: () => {
+        // v266 (the user: «I must keep seeing the storey below, or I cannot fit it where it goes»): nudged from the bar, the ones below shown
+        state.storeyMoving = state.storeyMoving === state.levelFilter ? null : state.levelFilter;
+        if (state.storeyMoving !== null) state.withBelow = true;
+        renderPanels();
+      }}, t('Move the storey…')) : null,
     levels.length > 1 && state.levelFilter !== 'all' ? h('label', {class: 'check small', title: t('The storeys under this one too, as a doll\'s house: this one is seen from above, with no ceiling')},
       h('input', {type: 'checkbox', checked: Boolean(state.withBelow), onchange: (event) => { state.withBelow = event.target.checked; applyEditorHidden(); }}), ' ', t('With the ones below')) : null,
     h('label', {class: 'check small', title: t('Takes away the ceilings, the roofs and the floors of the storeys above another, to see inside from the free view')},
       h('input', {type: 'checkbox', checked: Boolean(state.noCeilings), onchange: (event) => { state.noCeilings = event.target.checked; applyEditorHidden(); }}), ' ', t('No ceilings'))));
+  if (state.storeyMoving !== null && state.storeyMoving !== undefined && state.storeyMoving === state.levelFilter) host.append(storeyNudgeBar(state.storeyMoving));
   if (state.soloRoom) host.append(h('div', {class: 'solo-bar'}, h('span', {}, t('Only {room}', {room: state.soloRoom})),
     h('button', {class: 'plain small', onclick: () => soloRoom('')}, t('Show everything'))));
   const row = (item) => {

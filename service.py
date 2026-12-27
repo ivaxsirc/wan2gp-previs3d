@@ -13203,7 +13203,7 @@ class PrevisService:
 
     def polish(self, scene_id: str, frame_id: str, version: int = -1, change: float = POLISH_CHANGE, model: str = "", room: str = "",
                style: str = "", snapback: bool = False, simple: bool = True, mood: str = "", fix: str = "",
-               lora_scale: float = 1.0, finish: bool = False, creativity: int = 3) -> dict[str, Any]:
+               lora_scale: float = 1.0, finish: bool = False, creativity: int = 3, style_use: str = "look") -> dict[str, Any]:
         """Make it more real (v68): one light pass over a finished version (image to image with part of the noise), for one coherent light,
         shadows and real textures. The result is a new version; the picture before it is its step."""
         frame = next((item for item in self.store.frames(scene_id) if item["id"] == frame_id), None)
@@ -13254,9 +13254,18 @@ class PrevisService:
                 styled = source.with_name(f"{frame_id}_style_{uuid.uuid4().hex[:6]}.png")
                 look.save(styled)
                 refs.append(str(styled))
-                text += (" <image2> is a style reference only: take from it only its photographic look, the quality and colour of its light, "
-                         "its colour grading and contrast, its grain and how real its materials look. Never take its content, its things, its "
-                         "walls or its framing: what is in the picture and where it is come only from <image1>.")
+                if style_use == "content":
+                    # v279 (the user: «a reference picture so that it copies how the house really is»): a real photo of the same place,
+                    # whose things are copied (materials, windows, details), while the camera and where everything stands stay image 1's
+                    text += (" <image2> is a real photograph of this same place. Make every thing in <image1> look exactly as it really is in "
+                             "<image2>: the same materials, colours, wall finishes, window and door frames, glass, wood slats, roof edges, "
+                             "plants and furniture, with their real fine detail. Keep the camera, the framing and the perspective of <image1>, "
+                             "and where each thing stands and its size; do not copy the framing of <image2>. Parts that <image2> does not show "
+                             "continue in the same style.")
+                else:
+                    text += (" <image2> is a style reference only: take from it only its photographic look, the quality and colour of its light, "
+                             "its colour grading and contrast, its grain and how real its materials look. Never take its content, its things, its "
+                             "walls or its framing: what is in the picture and where it is come only from <image1>.")
             if ideogram:
                 # Ideogram 4.6 has no strength: an edit of image 1 in its own caption, a change of style only, everything kept; the style
                 # photo, if any, is image 2. Snapback copies back the pixels it left alone.
@@ -13272,7 +13281,11 @@ class PrevisService:
                     caption_fix = ""
                 if mood.strip():  # v95: the conditions the user gave, as a change of look (light, time of day), nothing else
                     styles.append({"type": "style_transfer", "desc": f"Scene conditions: {mood.strip().rstrip('.')}. Only the light and the time of day change."})
-                if refs:
+                if refs and style_use == "content":
+                    styles.append({"type": "style_reference", "desc": "Image 2 is a real photograph of the same place: every thing in image 1 takes the "
+                                                                      "real look it has in image 2 (its materials, colours, frames, wood, glass and fine "
+                                                                      "detail), at image 1's place, size and framing."})
+                elif refs:
                     styles.append({"type": "style_reference", "desc": "The photographic look of image 2: the quality and colour of its light, its colour "
                                                                       "grading and contrast, its grain and how real its materials look; none of its content."})
                 caption = {"instruction_caption": {
@@ -13299,7 +13312,7 @@ class PrevisService:
                 settings.update({"image_mode": 2, "video_prompt_type": "VAGI" if refs else "VAG", "image_guide": str(source), "image_mask": str(full_mask(source)),
                                  "image_refs": refs or None, "denoising_strength": change, "masking_strength": 1.0})
             job.update(text="Making it more real")
-            print(f"[Previs 3D] More real: version {version + 1}, {'Ideogram 4.6, snapback ' + ('on' if snapback else 'off') if ideogram else f'change {change:.2f}'}{', style from ' + str(style) if style else ''}")
+            print(f"[Previs 3D] More real: version {version + 1}, {'Ideogram 4.6, snapback ' + ('on' if snapback else 'off') if ideogram else f'change {change:.2f}'}{(', how it really is, from ' if style_use == 'content' else ', style from ') + str(style) if style else ''}")
             picture = next((path for path in self._generate(job, settings, 0.0, 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
             if picture is None:
                 raise RuntimeError("The image model made no picture.")

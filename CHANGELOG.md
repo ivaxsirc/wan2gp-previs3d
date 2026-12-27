@@ -1,5 +1,8 @@
 # Previs 3D: versions / versions
 
+## v279
+- **«Fes-la més realista» amb una foto de com és de veritat.** Sota «Estil de», el nou «Què n'agafa»: «Només el seu aspecte» (com fins ara: llum, color i gra, mai el contingut) o «Com és de veritat»: una foto real del mateix lloc, de la qual el model copia els materials, els marcs, la fusta, el vidre i els detalls de cada cosa, però mantenint la càmera, l'enquadrament i on és cada cosa de la imatge. Per a aquest mode, més canvi (de 0,55 a 0,75) i el Qwen Image Edit 2511. També funciona amb Ideogram. La tria es recorda entre intents.
+
 ## v278
 - **Grog3D amb els píxels de les fotos.** Grog3D fa una textura a la seva mida de treball i hi perd el detall de la foto (marcs, lamel·les, vores). Però també diu on era la càmera de cada foto. Ara Previs agafa cada punt de la malla que una foto veu i hi posa el píxel de la foto a la mida original; si una cosa més propera l'amaga, no. Quan diverses fotos el veuen, guanya la que el mira més de cara (res no queda borrós per petits desajustos). El que no veu cap foto es queda amb la textura de Grog3D, amb la vora fosa. És el que es fa a mà al Blender (fSpy + pintar per projecció), fet automàtic. El fitxer de Grog3D de la galeria es queda tal com era; la versió amb fotos es desa al costat.
 - **Opcions de Grog3D a «Escaneja un lloc»:** «Una habitació o un objecte» o «Un edifici o un lloc vist des de fora» (Grog3D treu el cel i el fons llunyà; abans sempre era «interior»), «Més detall» (24 passos i textura de 4096), i la casella dels píxels de les fotos (marcada). Amb el vídeo de la volta, l'escena passa sola a «des de fora».

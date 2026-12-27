@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '278';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '279';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -5953,6 +5953,17 @@ function polishDialog(frame, base, tried = null, last = {}) {
   let change = last.change ?? 0.4;
   // v71: the style of one photo (its light, colour, grain), never its content: a photo of the room, or any photo of the user's own
   let style = last.style || '';
+  // v279: what the photo gives: its look only (light, colour, grain), or how the place really is (its things copied, at this framing)
+  const styleUse = h('select', {}, h('option', {value: 'look', selected: last.styleUse !== 'content'}, t('Only its look: light, colour and grain')),
+    h('option', {value: 'content', selected: last.styleUse === 'content'}, t('How it really is: a photo of this same place, its materials, windows and details are copied')));
+  const styleNote = h('p', {class: 'note'});
+  const syncStyleUse = () => {
+    styleNote.textContent = styleUse.value === 'content'
+      ? t('A real photo of this same place: each thing takes the look it really has in the photo (materials, frames, wood, glass), while the camera, the framing and where each thing stands stay this picture\'s. Qwen Image Edit 2511 follows it best; give it a higher change (0.55 to 0.75) so that it can redraw the details.')
+      : t('One photo whose light, colour and grain it takes, never its content: a photo of the room, or any photo you like. Keep the change low (0.3 to 0.45) so that it cannot copy what is in it.');
+  };
+  styleUse.addEventListener('change', syncStyleUse);
+  syncStyleUse();
   const styleRow = h('div', {class: 'style-strip'});
   let stylePhotos = [];
   const renderStyles = () => {
@@ -6098,8 +6109,8 @@ function polishDialog(frame, base, tried = null, last = {}) {
     }}, t('Only sharpen this one')));
   const run = async () => {
     try {
-      const job = await api.polish(state.scene.id, frame.id, base, change, model.value, state.scene.prompt || '', style, snapback, simple, mood.value(), fixBox.value.trim(), loraScale, finish.checked, +creativity.value);
-      polishAfter.set(job.id, {base, change, model: model.value, style, snapback, simple, fix: fixBox.value, lora_scale: loraScale});
+      const job = await api.polish(state.scene.id, frame.id, base, change, model.value, state.scene.prompt || '', style, snapback, simple, mood.value(), fixBox.value.trim(), loraScale, finish.checked, +creativity.value, style ? styleUse.value : 'look');
+      polishAfter.set(job.id, {base, change, model: model.value, style, styleUse: styleUse.value, snapback, simple, fix: fixBox.value, lora_scale: loraScale});
       closeDialog();
       state.jobs.push(job);
       renderJobs();
@@ -6117,12 +6128,12 @@ function polishDialog(frame, base, tried = null, last = {}) {
   };
   const buttons = made
     ? [h('button', {class: 'plain', title: t('This try is not kept: back to the starting picture'),
-        onclick: async () => { try { await discard(); closeDialog(); polishDialog(frame, base, null, {change, model: model.value, style, snapback, simple}); } catch (error) { fail(error); } }}, t('Back to the starting one')),
+        onclick: async () => { try { await discard(); closeDialog(); polishDialog(frame, base, null, {change, model: model.value, style, styleUse: styleUse.value, snapback, simple}); } catch (error) { fail(error); } }}, t('Back to the starting one')),
       h('button', {class: 'plain', title: t('This try is not kept: another one from the starting picture, with the change set here'),
         onclick: async () => { try { await discard(); await run(); } catch (error) { fail(error); } }}, t('Try again from the start')),
       h('button', {class: 'plain', onclick: closeDialog, title: t('Keep it as a version and close')}, t('Close')),
       h('button', {class: 'primary', title: t('Keep this one: the next try starts from it'),
-        onclick: () => { closeDialog(); polishDialog(frame, tried, null, {change, model: model.value, style, snapback, simple}); }}, t('OK, keep it'))]
+        onclick: () => { closeDialog(); polishDialog(frame, tried, null, {change, model: model.value, style, styleUse: styleUse.value, snapback, simple}); }}, t('OK, keep it'))]
     : [h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', onclick: run}, t('Make it more real'))];
   openDialog(h('h3', {}, t('Make it more real'), h('span', {class: 'muted'}, ` · ${t('from version {count}', {count: base + 1})}`)),
     picture, which,
@@ -6133,7 +6144,7 @@ function polishDialog(frame, base, tried = null, last = {}) {
     h('label', {class: 'field'}, h('span', {}, t('Model')), model),
     ideogramNote, snapRow, loraNote, editLoraRow, loraScaleRow, polishLoraRow, simpleRow, mood.row, fixRow, sharpenRow,
     h('div', {class: 'field-stack'}, h('span', {}, t('Style from')), styleRow,
-      h('p', {class: 'note'}, t('One photo whose light, colour and grain it takes, never its content: a photo of the room, or any photo you like. Keep the change low (0.3 to 0.45) so that it cannot copy what is in it.'))),
+      h('label', {class: 'field'}, h('span', {}, t('What it takes')), styleUse), styleNote),
     h('div', {class: 'buttons'}, ...buttons));
   syncModel();
 }
@@ -8078,10 +8089,10 @@ async function finished(job) {
   const {scene, frames} = await api.scene(state.scene.id);
   state.frames = frames;
   if (polishAfter.has(job.id)) {  // v70: the try next to its starting picture
-    const {base, change, model, style, snapback, simple} = polishAfter.get(job.id);
+    const {base, change, model, style, styleUse, snapback, simple} = polishAfter.get(job.id);
     polishAfter.delete(job.id);
     const frame = frames.find((entry) => entry.id === job.result?.frame);
-    if (job.status === 'done' && frame) { renderFrames(); polishDialog(frame, base, (frame.realistic || []).length - 1, {change, model, style, snapback, simple}); return; }
+    if (job.status === 'done' && frame) { renderFrames(); polishDialog(frame, base, (frame.realistic || []).length - 1, {change, model, style, styleUse, snapback, simple}); return; }
   }
   if (reviewAfter.has(job.id)) {
     reviewAfter.delete(job.id);

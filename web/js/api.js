@@ -137,7 +137,7 @@ export const api = {
   removeVersion: (id, frameId, index) => call('DELETE', `${BASE}/scenes/${id}/frames/${frameId}/realistic/${index}`),
   prepareCapture: (id, frameId, options) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/prepare`, options),
   describeCapture: (id, frameId) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/describe-capture`),
-  polish: (id, frameId, version, change, model = '', room = '', style = '', snapback = false, simple = true, mood = '', fix = '', loraScale = 1, finish = false, creativity = 3) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/polish`, {version, change, model, room, style, snapback, simple, mood, fix, lora_scale: loraScale, finish, creativity}),
+  polish: (id, frameId, version, change, model = '', room = '', style = '', snapback = false, simple = true, mood = '', fix = '', loraScale = 1, finish = false, creativity = 3, styleUse = 'look') => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/polish`, {version, change, model, room, style, snapback, simple, mood, fix, lora_scale: loraScale, finish, creativity, style_use: styleUse}),
   sharpen: (id, frameId, version, creativity = 3) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/sharpen`, {version, creativity}),  // v226
   stylePhotos: (id) => call('GET', `${BASE}/scenes/${id}/style-photos`),
   addStylePhoto: (id, picture) => call('POST', `${BASE}/scenes/${id}/style-photos`, form({picture})),

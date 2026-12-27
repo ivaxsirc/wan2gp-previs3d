@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '271';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '273';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -2338,9 +2338,41 @@ function scanDialog() {
   model.addEventListener('change', refresh);
   size.addEventListener('change', refresh);
   refresh();
+  // v273 (OpenPersonGS's idea, for a building): from one photo, a video model moves the camera round the house; the video comes here
+  const orbitPhoto = h('input', {type: 'file', accept: 'image/*'});
+  const orbitWay = h('select', {}, h('option', {value: 'arc'}, t('A quarter turn each way (only what the photo shows: more faithful)')),
+    h('option', {value: 'full'}, t('A whole turn (the sides and back are invented)')));
+  const orbitNote = h('p', {class: 'note'});
+  const orbitButton = h('button', {class: 'plain', type: 'button', onclick: async () => {
+    const photo = orbitPhoto.files?.[0];
+    if (!photo) { toast(t('Choose the photo of the building first.'), 'error'); return; }
+    orbitButton.disabled = true;
+    orbitNote.textContent = t('The camera goes round the building in a video (FastH3 / H3): a few minutes…');
+    try {
+      await save();
+      const job = await api.turnaround(state.scene.id, photo, orbitWay.value);
+      state.jobs.push(job);
+      renderJobs();
+      pollJobs();
+      const done = await waitForJob(job.id);
+      if (done.status !== 'done' || !done.result?.video) throw new Error(done.error || t('The video could not be made.'));
+      const blob = await (await fetch(api.fileUrl(state.scene.id, done.result.video))).blob();
+      const list = new DataTransfer();
+      list.items.add(new File([blob], done.result.video.split('/').pop(), {type: blob.type || 'video/mp4'}));
+      files.files = list.files;
+      if (name.value === t('Location scan')) name.value = photo.name.replace(/\.[^.]+$/, '');
+      orbitNote.replaceChildren(t('The video is in «Photos or video». Look at it first: if the house changes shape, make it again. Then choose LingBot or WorldMirror and press Reconstruct.'), ' ',
+        h('a', {href: api.fileUrl(state.scene.id, done.result.video), target: '_blank'}, t('See the video')), h('br'),
+        ...(done.result.views || []).map((view) => h('img', {src: api.fileUrl(state.scene.id, view), alt: '', style: 'height:60px;margin:4px 4px 0 0;border-radius:3px'})));
+    } catch (error) { orbitNote.textContent = ''; fail(error); }
+    orbitButton.disabled = false;
+  }}, t('Make the video'));
+  const orbitBox = h('details', {}, h('summary', {}, t('Only one photo of a building? A video model goes round it for you')),
+    h('p', {class: 'note'}, t('As OpenPersonGS does with people: the video model (the one in Models → «Turnaround video model») moves the camera round the house of the photo, and the video gives LingBot or WorldMirror many views. Best with a photo of a corner, two sides in view.')),
+    fieldRow(t('Photo of the building'), orbitPhoto), fieldRow(t('Camera'), orbitWay), h('div', {}, orbitButton), orbitNote);
   openDialog(h('h3', {}, t('Scan a place')),
     h('p', {class: 'note'}, t('Give overlapping photos of one place, taken while walking around it, or a slow video of it. Nothing in the place should move. The scan becomes a point cloud you can build the set around; a relative-scale scan needs one measurement to get its real size.')),
-    fieldRow(t('Photos or video'), files), fieldRow(t('Reconstruction'), model), sizeRow, advice, fieldRow(t('Name'), name),
+    orbitBox, fieldRow(t('Photos or video'), files), fieldRow(t('Reconstruction'), model), sizeRow, advice, fieldRow(t('Name'), name),
     h('div', {class: 'buttons'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', onclick: async () => {
       if (!files.files.length) { toast(t('Choose the photos or the video first.'), 'error'); return; }
       try {
@@ -3373,7 +3405,7 @@ function facadePhotoDialog(given = null) {
     const c = shot.getContext('2d'), k = shot.width / w;
     if (photo?.naturalWidth) c.drawImage(photo, 0, 0, shot.width, shot.height); else { c.fillStyle = '#222'; c.fillRect(0, 0, shot.width, shot.height); }
     c.strokeStyle = '#ffd23c'; c.lineWidth = 3; c.beginPath();
-    read.corners.forEach(([x, y], i) => (i ? c.lineTo(x * k, y * k) : c.moveTo(x * k, y * k))); c.closePath(); c.stroke();
+    (read.outline?.length > 3 ? read.outline : read.corners).forEach(([x, y], i) => (i ? c.lineTo(x * k, y * k) : c.moveTo(x * k, y * k))); c.closePath(); c.stroke();
     // the face straightened, with its openings where they will go
     face.height = Math.round(face.width * 0.55);
     const f = face.getContext('2d');

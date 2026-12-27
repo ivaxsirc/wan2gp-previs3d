@@ -1,5 +1,12 @@
 # Previs 3D: versions / versions
 
+## v273
+- **La idea d'OpenPersonGS per a edificis.** A «Escaneja un lloc», nou apartat «Només tens una foto d'un edifici?»: el model de vídeo del gir (FastH3 Omni Ref2VA, el de Models) mou la càmera al voltant de la casa de la foto i el vídeo es posa sol a «Fotos o vídeo», a punt per a LingBot o WorldMirror. Dues càmeres: un quart de volta a cada costat (només el que es veu a la foto, més fidel) o una volta sencera (els laterals i el darrere s'inventen). Vídeo apaïsat (1280×720 o 1920×1080), 175 fotogrames, i sis fotogrames de mostra per comprovar que la casa no canvia de forma.
+
+## v272
+- **La façana amb el perfil de la casa, no un requadre.** MoGe-2 ja no busca només un rectangle: agafa cada punt que està girat com la paret (no el lateral que s'allunya, ni el terra) i que és sobre la paret o una mica davant o darrere (la planta de dalt que sobresurt, els panells de fusta, els marcs), i fila per fila n'omple de la vora esquerra a la dreta (el vidre de mig, a través del qual es veu l'interior, també és façana). El contorn fa graó on una planta és més estreta, i la línia groga ara dibuixa aquest perfil tal com és.
+- **Planta baixa i primera planta, cadascuna amb la seva amplada.** L'amplada de la planta de dalt respecte de la de baix es mesura en metres sobre la paret (no a ull sobre el contorn en perspectiva), i surt l'opció de fer la planta de dalt d'aquella mida. Prova amb una casa de baix 10 m i dalt 7 m: el perfil coincideix en un 98% i la planta de dalt surt del 20% al 90%, com és.
+
 ## v271
 - **«Costat de la casa» amb la casa vista des de dalt.** A «Façana a partir d'una foto», al costat del desplegable hi ha un dibuix de les parets de la casa vistes des de dalt (la planta baixa): el costat triat surt en **groc** i un **ull** marca des d'on es va fer la foto. Clicant a prop d'un costat del dibuix el tries directament, sense haver de saber què vol dir «la de baix del plànol».
 

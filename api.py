@@ -323,11 +323,11 @@ def create_app(service) -> FastAPI:
         return service.model_from_photo(scene_id, object_id, how if how in ("auto", "object", "place") else "auto")
 
     @app.post("/api/scenes/{scene_id}/turnaround")
-    async def turnaround(scene_id: str, photo: UploadFile = File(...)):
+    async def turnaround(scene_id: str, photo: UploadFile = File(...), kind: str = Form("person")):
         """v262: one photo of a person turned round on the spot by a video model; its four views a quarter turn apart."""
         path = _temporary(photo, PICTURES)
         try:
-            return await run_in_threadpool(service.turnaround, scene_id, path)
+            return await run_in_threadpool(service.turnaround, scene_id, path, kind if kind in ("arc", "full") else "person")
         finally:
             path.unlink(missing_ok=True)
 

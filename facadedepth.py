@@ -170,23 +170,49 @@ def plane_axes(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return across, up
 
 
+def cell_normals(grid: np.ndarray) -> np.ndarray:
+    """Each cell's surface direction, from its neighbours (unit length, NaN where unknown)."""
+    across = np.full(grid.shape, np.nan)
+    down = np.full(grid.shape, np.nan)
+    across[:, 1:-1] = grid[:, 2:] - grid[:, :-2]
+    down[1:-1] = grid[2:] - grid[:-2]
+    normal = np.cross(across, down)
+    length = np.linalg.norm(normal, axis=2, keepdims=True)
+    return normal / np.where(length > 1e-9, length, np.nan)
+
+
 def facade_extent(grid: np.ndarray, normal: np.ndarray, offset: float, on: np.ndarray, reach: float = 1.5) -> dict:
-    """The face of the house on the wall's plane: what lies on it or sits back from it up to `reach` metres (a porch, a window's glass)
-    within the wall's own span; its cells, its four corners in the photo (shares of its width and height) and its size in metres."""
+    """The face of the house as it is, not a box (v272, the user: «it should take the whole outline of the house, and the façade is the
+    ground floor and the first floor too»): every cell turned the same way as the wall (its own surface facing the camera, not the
+    side wall going away, not the ground) and lying on the wall or a little in front or behind it (the storey above jutting out, the
+    wood panels, the glass frames), the piece of them that holds the wall; then, row by row, from its first cell to its last (the glass
+    between, through which the inside is seen, is the face too). Its outline steps where a storey is narrower; its corners in the photo
+    (shares), its size in metres, and how far each point sits back."""
     import cv2
     across, up = plane_axes(normal)
     good = np.isfinite(grid).all(axis=2)
     behind = np.where(good, offset - grid @ normal, np.nan)  # how far each point sits back from the wall (metres)
     a = np.where(good, grid @ across, np.nan)
     h = np.where(good, grid @ up, np.nan)
-    wall_a, wall_h = a[on], h[on]
-    lo_a, hi_a = np.percentile(wall_a, [1, 99])
-    lo_h, hi_h = np.percentile(wall_h, [1, 99])
-    face = good & (behind > -0.15) & (behind < reach) & (a >= lo_a) & (a <= hi_a) & (h >= lo_h) & (h <= hi_h)
-    face = cv2.morphologyEx(face.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    turned = np.abs(np.nan_to_num(cell_normals(grid) @ normal)) > 0.8
+    front = good & turned & (behind > -0.8) & (behind < 0.8)
+    front = cv2.morphologyEx(front.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    count, labels = cv2.connectedComponents(front, connectivity=8)
+    if count > 1:  # the piece that holds the wall found as a plane (a garden wall further off is another piece)
+        held = np.bincount(labels[on & (labels > 0)], minlength=count)
+        front = (labels == int(np.argmax(held[1:]) + 1)).astype(np.uint8) if held[1:].any() else front
+    face = np.zeros_like(front)
+    for row in range(front.shape[0]):
+        cols = np.flatnonzero(front[row])
+        if cols.size >= 2:
+            face[row, cols.min():cols.max() + 1] = 1
+    face = cv2.morphologyEx(face, cv2.MORPH_CLOSE, np.ones((5, 3), np.uint8))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(face)
     if count > 1:
         face = (labels == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
+    inside = face.astype(bool) & good
+    lo_a, hi_a = np.percentile(a[inside], [1, 99]) if inside.any() else (0.0, 0.0)
+    lo_h, hi_h = np.percentile(h[inside], [1, 99]) if inside.any() else (0.0, 0.0)
     contours, _ = cv2.findContours(face, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     hull = cv2.convexHull(max(contours, key=cv2.contourArea))
     quad = cv2.approxPolyDP(hull, 0.02 * cv2.arcLength(hull, True), True).reshape(-1, 2)
@@ -194,8 +220,21 @@ def facade_extent(grid: np.ndarray, normal: np.ndarray, offset: float, on: np.nd
         quad = cv2.boxPoints(cv2.minAreaRect(hull)).reshape(-1, 2)
     rows, cols = grid.shape[:2]
     corners = [[float(x) / cols, float(y) / rows] for x, y in quad]
+    # the top storey's span on the bottom one's (shares of its width), from the wall's own cells high up and low down: a narrower
+    # storey above shows here, measured in metres on the wall, not guessed from the outline in perspective
+    top_storey = None
+    wall = inside & (front > 0)
+    if wall.any():
+        level = h[wall]
+        top_cut, low_cut = np.percentile(level, [80, 20])
+        high_cells, low_cells = wall & (h >= top_cut), wall & (h <= low_cut)
+        if high_cells.sum() > 20 and low_cells.sum() > 20:
+            b0, b1 = np.percentile(a[low_cells], [1, 99])
+            t0, t1 = np.percentile(a[high_cells], [1, 99])
+            if b1 - b0 > 0.5:
+                top_storey = [float(np.clip((t0 - b0) / (b1 - b0), 0, 1)), float(np.clip((t1 - b0) / (b1 - b0), 0, 1))]
     return {"mask": face.astype(bool), "corners": corners, "width_m": float(hi_a - lo_a), "height_m": float(hi_h - lo_h),
-            "behind": behind}
+            "behind": behind, "top_storey": top_storey}
 
 
 def sits_back(behind: np.ndarray, box: tuple[float, float, float, float]) -> float | None:

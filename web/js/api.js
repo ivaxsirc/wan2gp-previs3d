@@ -62,7 +62,7 @@ export const api = {
   houseTour: (id) => call('POST', `${BASE}/scenes/${id}/house-tour`),  // v251
   cleanSketch: (id, file) => call('POST', `${BASE}/scenes/${id}/clean-sketch`, form({sketch: file})),  // v252
   storeyMove: (id, level, dx, dy, dz, scale) => call('POST', `${BASE}/scenes/${id}/storey-move`, form({level, dx, dy, dz, scale})),  // v265
-  turnaround: (id, photo) => call('POST', `${BASE}/scenes/${id}/turnaround`, form({photo})),  // v262
+  turnaround: (id, photo, kind = 'person') => call('POST', `${BASE}/scenes/${id}/turnaround`, form({photo, kind})),  // v262
   installDeepbump: (id) => call('POST', `${BASE}/scenes/${id}/deepbump`),  // v255
   reliefUrl: (id, path) => `${BASE}/scenes/${id}/relief?path=${encodeURIComponent(path)}`,
   castPhotos: (id, photos, people, paint) => call('POST', `${BASE}/scenes/${id}/cast-photos`, form({photos, people: JSON.stringify(people), paint: paint ? 'true' : 'false'})),  // v254

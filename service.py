@@ -5594,7 +5594,22 @@ class PrevisService:
                          "The whole body always in the frame, from the head to the feet, the feet on the floor, standing straight, the arms a "
                          "little away from the body. A plain light grey studio background, soft even light, no shadows on the wall. Silent.")
 
-    def turnaround(self, scene_id: str, photo: Path) -> dict[str, Any]:
+    # v273 (OpenPersonGS's idea for a building): the camera goes round the house in the photo, for Scan a place (LingBot, WorldMirror)
+    ORBIT_PROMPTS = {
+        "arc": ("The building of <Picture 1>, exactly as it is: the same shape, storeys, walls, windows, doors, materials and colours, the same "
+                "garden around it. The camera starts at exactly the view of <Picture 1> and moves slowly sideways in a wide arc around the "
+                "building at the same distance and height, first a quarter turn to the left, then back past the start and a quarter turn to the "
+                "right, always looking at the middle of the building, the whole building always in the frame. Even speed, no zoom, no cuts, "
+                "no people, nothing in the scene moves, clear daylight. Silent."),
+        "full": ("The building of <Picture 1>, exactly as it is: the same shape, storeys, walls, windows, doors, materials and colours, the same "
+                 "garden around it. The camera starts at exactly the view of <Picture 1> and orbits slowly once all the way round the building "
+                 "at the same distance and height, always looking at its middle, the whole building always in the frame, the sides and the back "
+                 "of the house built in the same style as its front, until it is back at the start. Even speed, no zoom, no cuts, no people, "
+                 "nothing in the scene moves, clear daylight. Silent."),
+    }
+
+    def turnaround(self, scene_id: str, photo: Path, kind: str = "person") -> dict[str, Any]:
+        building = kind in self.ORBIT_PROMPTS
         kept = self.store.keep_file(scene_id, photo, "plates", f"turn_{photo.stem}")
         source = self.store.resolve(scene_id, kept)
 
@@ -5605,8 +5620,11 @@ class PrevisService:
             names = dict(self._wangp_models())
             fast = any(word in f"{model} {names.get(model, '')}".lower() for word in ("fast", "8-step", "8step", "distill"))
             size = "1080x1920" if str(config.get("turnaround_resolution")) == "1080p" else "720x1280"
+            if building:  # a house is wide: the frame lies down, and the scan wants more frames (H3: blocks of 17, +5)
+                size = "x".join(reversed(size.split("x")))
             # H3 makes its length in blocks of 17 frames (+5): 124 frames, about five seconds at 24 per second, as OpenPersonGS
-            settings = {"model_type": model, "prompt": self.TURNAROUND_PROMPT, "resolution": size, "video_length": 124}
+            settings = {"model_type": model, "prompt": self.ORBIT_PROMPTS[kind] if building else self.TURNAROUND_PROMPT, "resolution": size,
+                        "video_length": 175 if building else 124}
             if fast:  # a distilled model is trained for its 8 steps at guidance 1
                 settings.update({"num_inference_steps": 8, "guidance_scale": 1.0})
             else:
@@ -5615,7 +5633,8 @@ class PrevisService:
                 settings.update({"image_start": str(rgb_copy(source)), "image_prompt_type": "S"})
             else:  # a reference model (Ref2VA): the photo as the person to keep
                 settings.update({"image_refs": [str(rgb_copy(source))], "video_prompt_type": "KI"})
-            job.update(text=f"Turning the person round on the spot ({names.get(model, model)}, {size}, 124 frames)", progress=0.03)
+            job.update(text=(f"The camera round the building ({names.get(model, model)}, {size}, {settings['video_length']} frames)" if building
+                             else f"Turning the person round on the spot ({names.get(model, model)}, {size}, 124 frames)"), progress=0.03)
             files = self._generate(job, settings, 0.03, 0.9)
             video = next((path for path in files if path.suffix.lower() in (".mp4", ".webm", ".mov", ".mkv")), None)
             if video is None:
@@ -5631,6 +5650,13 @@ class PrevisService:
             capture.release()
             if len(frames) < 8:
                 raise RuntimeError("The turnaround video has too few frames.")
+            if building:  # the video itself goes to Scan a place; a few of its frames to look at
+                views = []
+                for index in range(6):
+                    path = self.store.folder(scene_id) / "plates" / f"orbit_{object_key(photo.stem)}_{index}_{uuid.uuid4().hex[:5]}.jpg"
+                    cv2.imwrite(str(path), frames[min(len(frames) - 1, round(index * (len(frames) - 1) / 5))])
+                    views.append(f"plates/{path.name}")
+                return {"video": kept_video, "views": views, "model": model, "kind": kind}
             # a whole turn over the video: front, right side, back, left side a quarter apart (the last frame is the front again)
             span = len(frames) - 1
             views = []
@@ -5641,7 +5667,7 @@ class PrevisService:
                 views.append(f"plates/{path.name}")
             return {"video": kept_video, "views": views, "model": model}
 
-        return self._start("turnaround", scene_id, "Turnaround video of the person", work)
+        return self._start("turnaround", scene_id, "Camera round the building" if building else "Turnaround video of the person", work)
 
     def character_from_photos(self, scene_id: str, object_id: str, photos: list[Path], apart: bool = True) -> dict[str, Any]:
         """A person's (or a character's) 3D mesh from its photos, for a figure: four views (front, right, back, left: Pixal3D Multi-View,
@@ -8656,8 +8682,11 @@ class PrevisService:
             photo_rel = f"plates/{Path(source).stem}_photo.jpg"
             (folder / "plates").mkdir(exist_ok=True)
             Image.fromarray(photo["rgba"][..., :3]).save(folder / photo_rel, quality=88)
+        # v272: the face's own outline (it steps where a storey is narrower), to be shown as it is, not as a box
+        contours, _ = cv2.findContours(shape.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        outline = cv2.approxPolyDP(max(contours, key=cv2.contourArea), 0.004 * max(width, height), True).reshape(-1, 2).tolist() if contours else []
         return {"size": [width, height], "corners": np.asarray(corners).round(1).tolist(), "openings": openings, "photo": photo_rel, "source": source,
-                "volume": any(item["kind"] == "recess" for item in openings),
+                "outline": outline, "volume": any(item["kind"] == "recess" for item in openings),
                 "top_storey": top if top and (top[0] > 0.03 or top[1] < 0.97) else None, "side": side}
 
     def facade_photo_propose(self, scene_id: str, photo: Path) -> dict[str, Any]:
@@ -8739,6 +8768,7 @@ class PrevisService:
                         depths = [d for d in (facadedepth.sits_back(extent["behind"], (stats[i][0] / rgb.shape[1], stats[i][1] / rgb.shape[0],
                                   (stats[i][0] + stats[i][2]) / rgb.shape[1], (stats[i][1] + stats[i][3]) / rgb.shape[0])) for i in range(1, count)) if d and d < 0.8]
                         measured = {"width_m": round(extent["width_m"], 2), "height_m": round(extent["height_m"], 2), "fov": round(camera["fov"], 1),
+                                    "top_storey": [round(value, 3) for value in extent["top_storey"]] if extent.get("top_storey") else None,
                                     "recess_m": round(float(np.median(depths)), 2) if depths else None, "added": added}
                         print(f"[Previs 3D] MoGe-2 façade: {measured}")
                 except Exception as error:  # noqa: BLE001 - Magic Mask's reading stands without it
@@ -8907,8 +8937,11 @@ class PrevisService:
             (folder / "exports").mkdir(exist_ok=True)
             psdlayers.write_psd(folder / target, layers)
             count = cv2.connectedComponents(doubtful)[0] - 1 if doubtful.any() else 0
-            return {**self.facade_photo_read(scene_id, target), "psd": target, "facade_photo": True, "relief": height_map is not None,
-                    "doubtful": int(count), "measured": measured}
+            read = self.facade_photo_read(scene_id, target)
+            if measured and measured.get("top_storey"):  # v272: the top storey's span measured on the wall in metres
+                t0, t1 = measured["top_storey"]
+                read["top_storey"] = [t0, t1] if (t0 > 0.03 or t1 < 0.97) else None
+            return {**read, "psd": target, "facade_photo": True, "relief": height_map is not None, "doubtful": int(count), "measured": measured}
 
         return self._start("facade", scene_id, "Façade marked on the photo", work)
 

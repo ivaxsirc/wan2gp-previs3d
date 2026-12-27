@@ -1,5 +1,9 @@
 # Previs 3D: versions / versions
 
+## v280
+- **Botó «Baixa l'Anything2Real i fes-lo servir»**, sota el camp «LoRA de realisme (Qwen Image Edit 2511)» (a «Fes-la més realista» i al diàleg realista). Baixa `anything2real_2601.safetensors` (614 MB, de Hugging Face; si una còpia falla, prova l'altra) a la carpeta de LoRAs del Qwen Image Edit que fa servir WanGP (`loras\qwen`), i el deixa posat com a LoRA de realisme. Si ja hi és, el botó només el posa.
+- Correcció de la nota de «Com és de veritat»: amb el Qwen Image Edit 2511 la imatge s'edita sencera i no hi ha canvi per ajustar; el canvi de 0,55 a 0,75 és per als altres models.
+
 ## v279
 - **«Fes-la més realista» amb una foto de com és de veritat.** Sota «Estil de», el nou «Què n'agafa»: «Només el seu aspecte» (com fins ara: llum, color i gra, mai el contingut) o «Com és de veritat»: una foto real del mateix lloc, de la qual el model copia els materials, els marcs, la fusta, el vidre i els detalls de cada cosa, però mantenint la càmera, l'enquadrament i on és cada cosa de la imatge. Per a aquest mode, més canvi (de 0,55 a 0,75) i el Qwen Image Edit 2511. També funciona amb Ideogram. La tria es recorda entre intents.
 

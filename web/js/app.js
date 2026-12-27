@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '279';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '280';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -5949,6 +5949,33 @@ function moodField() {
   return {row, value: () => box.value.trim()};
 }
 
+// v280: a button that downloads Anything2Real 2601 into WanGP's LoRA folder for Qwen Image Edit and sets it as the 2511's realism LoRA
+function realismLoraButton(onReady) {
+  const note = h('span', {class: 'muted small'});
+  const button = h('button', {type: 'button', class: 'plain', onclick: async () => {
+    button.disabled = true;
+    note.textContent = t('Downloading Anything2Real (614 MB)…');
+    try {
+      const job = await api.installRealismLora(state.scene.id);
+      state.jobs.push(job);
+      renderJobs();
+      pollJobs();
+      const done = await waitForJob(job.id);
+      if (done.status !== 'done') throw new Error(done.error || t('Anything2Real could not be downloaded.'));
+      state.status.config = done.result.config;
+      note.textContent = t('Ready: {file} is in WanGP’s LoRA folder for Qwen Image Edit and is used from now on.', {file: done.result.config.realism_lora});
+      onReady?.(done.result.config.realism_lora);
+      button.hidden = true;
+    } catch (error) { note.textContent = ''; fail(error); }
+    button.disabled = false;
+  }}, t('Download Anything2Real and use it'));
+  api.realismLora().then((found) => {
+    if (found.installed) button.textContent = t('Use Anything2Real (already downloaded)');
+    if (found.installed && state.status?.config?.realism_lora === found.file) { button.hidden = true; note.textContent = t('Anything2Real is in use.'); }
+  }).catch(() => {});
+  return h('div', {class: 'actions', style: 'margin:4px 0 0'}, button, note);
+}
+
 function polishDialog(frame, base, tried = null, last = {}) {
   let change = last.change ?? 0.4;
   // v71: the style of one photo (its light, colour, grain), never its content: a photo of the room, or any photo of the user's own
@@ -5959,7 +5986,7 @@ function polishDialog(frame, base, tried = null, last = {}) {
   const styleNote = h('p', {class: 'note'});
   const syncStyleUse = () => {
     styleNote.textContent = styleUse.value === 'content'
-      ? t('A real photo of this same place: each thing takes the look it really has in the photo (materials, frames, wood, glass), while the camera, the framing and where each thing stands stay this picture\'s. Qwen Image Edit 2511 follows it best; give it a higher change (0.55 to 0.75) so that it can redraw the details.')
+      ? t('A real photo of this same place: each thing takes the look it really has in the photo (materials, frames, wood, glass), while the camera, the framing and where each thing stands stay this picture\'s. Qwen Image Edit 2511 follows it best (it edits the whole picture: no change to set); with another model give it a higher change (0.55 to 0.75) so that it can redraw the details.')
       : t('One photo whose light, colour and grain it takes, never its content: a photo of the room, or any photo you like. Keep the change low (0.3 to 0.45) so that it cannot copy what is in it.');
   };
   styleUse.addEventListener('change', syncStyleUse);
@@ -6023,6 +6050,7 @@ function polishDialog(frame, base, tried = null, last = {}) {
   const editLora = h('input', {type: 'text', class: 'field', value: state.status?.config?.realism_lora || '', placeholder: t('File name in WanGP’s LoRA folder for Qwen Image Edit, or a URL')});
   editLora.addEventListener('change', () => api.saveSettings({realism_lora: editLora.value.trim()}).then((saved) => { state.status.config = saved; showLoras(); }).catch(fail));
   const editLoraRow = h('div', {class: 'field-stack'}, h('span', {}, t('Realism LoRA (Qwen Image Edit 2511)')), editLora,
+    realismLoraButton((file) => { editLora.value = file; showLoras(); }),
     h('p', {class: 'note'}, t('Empty: the 2511 works without a LoRA. For example Anything2Real for Qwen Edit 2511, in WanGP’s LoRA folder for Qwen Image Edit.')));
   const loraScaleRow = h('div', {class: 'field-stack'},
     h('label', {class: 'field'}, h('span', {}, t('Weight of the LoRAs (%)')), loraRange, loraValue),
@@ -7597,6 +7625,7 @@ async function realisticDialog(frame) {
   loraInput.addEventListener('change', saveLora);
   loraStrength.addEventListener('change', saveLora);
   const realismLoraRow = h('div', {class: 'field-stack'}, h('span', {}, t('Realism LoRA (Qwen Image Edit 2511)')), h('div', {class: 'actions', style: 'margin:0'}, loraInput, loraStrength),
+    realismLoraButton((file) => { loraInput.value = file; }),
     h('p', {class: 'note'}, t('For example Anything2Real for Qwen Edit 2511 (Civitai): put its file in WanGP’s LoRA folder for Qwen Image Edit and write its name here. Recommended strength 0.75 to 1.')));
   // v85: LoRAs for Qwen Image 2.1 (Anything2Real for Qwen 2.1, the Consistency LoRA…), several with their strengths
   const qwen21Loras = h('input', {type: 'text', class: 'field', value: state.status?.config?.qwen21_loras || '',

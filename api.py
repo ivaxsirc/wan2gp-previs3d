@@ -1153,6 +1153,15 @@ def create_app(service) -> FastAPI:
         """v235: the VNCCS PoseStudio LoRA for Qwen Image 2.1 (people from their photos, in their figures' poses)."""
         return service.install_pose_lora(scene_id)
 
+    @app.get("/api/realism-lora")
+    def realism_lora_state():
+        return service.realism_lora_state()
+
+    @app.post("/api/scenes/{scene_id}/realism-lora")
+    def install_realism_lora(scene_id: str):
+        """v280: Anything2Real 2601 into WanGP's LoRA folder for Qwen Image Edit, set as the 2511's realism LoRA."""
+        return service.install_realism_lora(scene_id)
+
     @app.post("/api/scenes/{scene_id}/anyangle-lora")
     def install_anyangle(scene_id: str):
         return service.install_anyangle(scene_id)

@@ -76,6 +76,10 @@ DEFAULT_CONFIG = {
 # downloaded only when the user asks, into Qwen Image 2.1's LoRA folder.
 ANYANGLE_LORA = {"file": "QI2.1_AnyAngle.safetensors", "sha256": "e4d7a0d44a45ed62daabd0f2484a1a59046618a4c47e76b1eab5e386a7a35d8a",
                  "url": "https://huggingface.co/lilylilith/QI_2.1_AnyAngle/resolve/e42ac7827e2cad7ce22dc099109ae29681239eba/QI2.1_AnyAngle.safetensors"}
+# v280: Anything2Real 2601 for Qwen Image Edit 2511 (lrzjason, Apache-2.0), downloaded with a button into WanGP's LoRA folder for Qwen Image Edit
+REALISM_LORA = {"file": "anything2real_2601.safetensors",
+                "urls": ["https://huggingface.co/lrzjason/Anything2Real/resolve/main/anything2real_2601.safetensors",
+                         "https://huggingface.co/jdmontegue/Anything2RealLCL/resolve/main/anything2real_2601.safetensors"]}
 # v235: VNCCS PoseStudio for Qwen Image 2.1 (MIUProject, by AHEKOT): trained on MakeHuman's mannequin (the same body as the realistic
 # figures here) as <image1> and a person's photo as <image2>, it draws that person (face, hair, clothes) in the mannequin's pose
 POSE_LORA = {"prefix": "VNCCS_QI2_PoseStudio", "files": ["VNCCS_QI2_PoseStudioV3.safetensors", "VNCCS_QI2_PoseStudioV2.safetensors",
@@ -11003,6 +11007,61 @@ class PrevisService:
             return {"path": str(target)}
 
         return self._start("lora", scene_id, "AnyAngle LoRA", work)
+
+    def _edit_lora_folder(self) -> Path | None:
+        """v280: WanGP's LoRA folder for Qwen Image Edit (2511): loras/qwen, not the Qwen Image 2.1 one (loras/qwen21)."""
+        try:
+            return Path(self.plugin.deepy.web_session().get_lora_dir(EDIT_2511))
+        except Exception:  # before the web UI has started
+            return None
+
+    def realism_lora_state(self) -> dict[str, Any]:
+        folder = self._edit_lora_folder()
+        path = folder / REALISM_LORA["file"] if folder else None
+        return {"file": REALISM_LORA["file"], "installed": bool(path and path.is_file()), "folder": str(folder or "")}
+
+    def install_realism_lora(self, scene_id: str) -> dict[str, Any]:
+        """v280 (the user: «can't you make a download button that puts it in the right folder?»): Anything2Real 2601 downloaded into
+        loras/qwen, and set as the realism LoRA of the 2511."""
+        def work(job: Job):
+            import urllib.request
+            folder = self._edit_lora_folder()
+            if folder is None:
+                raise RuntimeError("WanGP has not started its web interface yet.")
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / REALISM_LORA["file"]
+            if not target.is_file():
+                temporary = target.with_suffix(".download")
+                errors = []
+                for url in REALISM_LORA["urls"]:
+                    try:
+                        with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as output:
+                            total, done = int(response.headers.get("Content-Length") or 0), 0
+                            while chunk := response.read(1 << 20):
+                                if job.cancelled:
+                                    raise RuntimeError("Cancelled.")
+                                output.write(chunk)
+                                done += len(chunk)
+                                job.update(text=f"Downloading Anything2Real: {done >> 20} of {total >> 20 or '?'} MB",
+                                           progress=done / total if total else None)
+                        if total and done != total or done < (100 << 20):
+                            raise RuntimeError(f"the download stopped at {done >> 20} MB")
+                        temporary.replace(target)
+                        break
+                    except Exception as error:  # the next copy
+                        if job.cancelled:
+                            temporary.unlink(missing_ok=True)
+                            raise
+                        errors.append(f"{url.split('/')[3]}: {error}")
+                    finally:
+                        temporary.unlink(missing_ok=True)
+                if not target.is_file():
+                    raise RuntimeError("Anything2Real could not be downloaded (" + "; ".join(errors) + ").")
+            self.save_config(realism_lora=target.name)
+            print(f"[Previs 3D] Realism LoRA ready: {target}")
+            return {"path": str(target), "config": self.config()}
+
+        return self._start("lora", scene_id, "Anything2Real LoRA", work)
 
     def pose_lora(self) -> Path | None:
         """v235: the VNCCS PoseStudio LoRA in Qwen Image 2.1's LoRA folder (any version the user put there; the newest name first)."""

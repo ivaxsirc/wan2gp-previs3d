@@ -800,6 +800,8 @@ const CA = {
   'Hob': 'Fogons',
   'Kitchen sink': 'Pica de cuina',
   'Glass partition': 'Mampara de vidre',
+  'Same scale and place as the storey «{storey}» already built: it goes on top of it.': 'La mateixa escala i el mateix lloc que la planta «{storey}» ja feta: va a sobre seu.',
+  'The storey «{storey}» has its walls already: they will be replaced by these. For another storey, choose it in «Storey».': 'La planta «{storey}» ja té les parets fetes: les substituiran aquestes. Per fer una altra planta, tria-la a «Planta».',
   'Only the PSD\'s walls, as drawn…': 'Només les parets del PSD, tal com són…',
   'The walls of the PSD built exactly as they are drawn in red (its doors and windows from its layers), with no rooms found: the furniture comes after': 'Les parets del PSD construïdes exactament com estan dibuixades en vermell (les portes i finestres de les seves capes), sense buscar habitacions: els mobles van després',
   'Relief of the textures': 'Relleu de les textures',

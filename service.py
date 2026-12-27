@@ -7821,7 +7821,22 @@ class PrevisService:
         if house:
             read = {**read, "metres_per_pixel": float(house["metres_per_pixel"]), "house_level": int(house.get("level") or 0),
                     "house_height": float(house.get("height") or 2.6)}
-        return {**read, "source": source, "plan": plan_rel, "layer": layer_rel, "layer_name": layer_name, "layers": names}
+        return {**read, "source": source, "plan": plan_rel, "layer": layer_rel, "layer_name": layer_name, "layers": names,
+                "storeys": self._drawn_storeys(scene_id)}
+
+    def _drawn_storeys(self, scene_id: str) -> list[dict[str, Any]]:
+        """v259: the storeys already built from drawn walls: their storey, the drawing's size and scale (the next one is put over them)."""
+        found = []
+        for path in sorted((self.store.folder(scene_id) / "drawn").glob("level_*.json")):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            read = record.get("read") or {}
+            found.append({"level": int(record.get("level") or 0), "size": read.get("size"), "extent": read.get("extent"),
+                          "metres_per_pixel": record.get("metres_per_pixel"), "from_house": bool(record.get("from_house")),
+                          "centre": record.get("centre")})
+        return found
 
     def _house_record_for(self, scene_id: str, size: Any, level: int | None = None) -> dict[str, Any] | None:
         """v205: the storey of a house built from its plans whose plan is this size (its Photoshop file brought back), if just one is."""
@@ -8792,6 +8807,15 @@ class PrevisService:
             return {"revision": saved["revision"], "walls": 0, "doors": 0, "windows": 0, "level": level, "camera": "",
                     "terrace": sum(1 for item in made if item["name"] == "Terrassa"), "pool": sum(1 for item in made if item["name"] == "Piscina"),
                     "width": round((x1 - x0) * scale, 2), "depth": round((z1 - z0) * scale, 2)}
+        # v259 (the user: «it lets me make one storey only: one, then the other, and the two together»): a storey drawn on a plan of the
+        # same size as one already built (the plans of one house, framed alike) goes over it where the drawing puts it: the same centre
+        # for both, so a storey set back or smaller stays in its place, not centred on the one below
+        others = [entry for entry in self._drawn_storeys(scene_id) if entry["level"] != level and not entry["from_house"]
+                  and list(entry.get("size") or []) == list(size) and entry.get("extent")]
+        if others:
+            reference = min(others, key=lambda entry: abs(entry["level"] - level))
+            rx0, rz0, rx1, rz1 = reference["extent"][:4]
+            centre = tuple(reference["centre"]) if reference.get("centre") else ((rx0 + rx1) / 2, (rz0 + rz1) / 2)
         made = drawnwalls.wall_objects(walls, gaps, scale, height, centre) + drawnwalls.floor_objects(walls, gaps, scale, centre, size)
         made += drawnwalls.outdoor_objects(read.get("outdoor") or {}, scale, centre)  # v192: the deck and the pool
         # v205: the walls' file of a house built from its plans, put right: on the plan where the house was, in place of its walls
@@ -8836,7 +8860,7 @@ class PrevisService:
                             "lens": 24, "roll": 0, "plate": plan, "plate_opacity": 0.5})
         saved = self.store.save(scene_id, {**scene, "objects": objects, "cameras": cameras, "levels": [levels[key] for key in sorted(levels)]},
                                 author="house")
-        record = {"level": level, "height": height, "metres_per_pixel": scale, "read": {key: read.get(key) for key in
+        record = {"level": level, "height": height, "metres_per_pixel": scale, "centre": [round(float(value), 2) for value in centre], "read": {key: read.get(key) for key in
                   ("size", "walls", "gaps", "extent", "source", "plan", "layer", "layer_name", "outdoor")}}
         if house:  # v205: still the house's storey (its place, its files), now with these walls
             record.update({"from_house": True, "house_rooms": sorted(house_rooms), "offset": [round(shift[0], 4), round(shift[1], 4)],

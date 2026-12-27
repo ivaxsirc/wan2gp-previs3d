@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '258';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '259';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -3033,6 +3033,17 @@ function drawnWallsDialog() {
       heightOf.value = String(read.house_height || 2.6);
     }
     widthOf.value = (span() * read.metres_per_pixel).toFixed(2);
+    // v259: a storey over one already built from a plan of the same size: its scale too (the same house), and the next storey up
+    const same = (read.storeys || []).filter((entry) => !entry.from_house && JSON.stringify(entry.size) === JSON.stringify(read.size));
+    if (read.house_level === undefined && same.length) {
+      const built = new Set((read.storeys || []).map((entry) => entry.level));
+      if (!guessedLevel && built.has(Number(levelOf.value))) levelOf.value = String(Math.max(...built) + 1);
+      const near = same.reduce((best, entry) => Math.abs(entry.level - Number(levelOf.value)) < Math.abs(best.level - Number(levelOf.value)) ? entry : best);
+      if (near.level !== Number(levelOf.value) && near.metres_per_pixel) {
+        widthOf.value = (span() * near.metres_per_pixel).toFixed(2);
+        sameNote.textContent = t('Same scale and place as the storey «{storey}» already built: it goes on top of it.', {storey: levelName({id: near.level})});
+      }
+    }
     planImage = null;
     if (read.plan) { planImage = new Image(); planImage.onload = draw; planImage.src = api.fileUrl(state.scene.id, read.plan); }
     status.textContent = read.house_level !== undefined ? t('The walls of the house built from the plans, as you left them on the file: they go where the house\'s walls are, at its scale, in their place. Its furniture stays.')
@@ -3041,10 +3052,14 @@ function drawnWallsDialog() {
     draw();
   };
   // v183: the storey from the file's name (baixa, primera, segona, soterrani...)
+  let guessedLevel = false;
+  const sameNote = h('p', {class: 'note'});
   const guessLevel = (name) => {
     const words = String(name || '').toLowerCase();
     const found = [[/soterr|sotan|basement|semis/, -1], [/baix|ground|planta.?0|\bpb\b|bajo/, 0], [/primer|first|planta.?1|\bp1\b/, 1],
       [/segon|second|planta.?2|\bp2\b/, 2], [/tercer|third|planta.?3|\bp3\b/, 3]].find(([pattern]) => pattern.test(words));
+    guessedLevel = Boolean(found);
+    sameNote.textContent = '';
     if (found) levelOf.value = String(found[1]);
   };
   const forget = () => { read = null; planImage = null; canvas.hidden = true; counts.textContent = ''; depthNote.textContent = ''; proposal.replaceChildren(); };
@@ -3076,13 +3091,19 @@ function drawnWallsDialog() {
   const buildButton = h('button', {class: 'primary', onclick: () => build()}, t('Build the walls'));
   const build = async () => {
     if (!read) { toast(t('Choose the file with the walls first.'), 'error'); return; }
+    // v259: building on a storey that has its walls already replaces them: said first (the user meant the next storey up)
+    const level = Number(levelOf.value);
+    const outdoor = outdoorOnly.checked && !outdoorRow.hidden;
+    if (!outdoor && read.house_level === undefined && state.scene.objects.some((entry) => entry.drawn_walls === level && entry.type === 'wall')
+        && !window.confirm(t('The storey «{storey}» has its walls already: they will be replaced by these. For another storey, choose it in «Storey».', {storey: levelName({id: level})}))) return;
     try {
       await save();
       const done = await api.wallsDrawingBuild(state.scene.id, {read: {...read, gaps: read.gaps.filter((gap) => gap.kind !== 'none')},
         metres_per_pixel: scale(), level: Number(levelOf.value), height: Number(heightOf.value) || 2.6, outdoor_only: outdoorOnly.checked && !outdoorRow.hidden});
       const fresh = await api.scene(state.scene.id);
       adoptServerScene(fresh.scene);
-      state.levelFilter = done.level;  // v186: the storey just built, on its own
+      // v186: the storey just built, on its own; v259: with two or more storeys, the whole house, to see them together
+      state.levelFilter = new Set(state.scene.objects.filter((entry) => entry.drawn_walls !== undefined && entry.type === 'wall').map((entry) => entry.drawn_walls)).size > 1 ? 'all' : done.level;
       renderAll();
       closeDialog();
       if (done.terrace !== undefined) { toast(t('Terrace and pool put in: {terrace} pieces of deck, {pool} pool.', {terrace: done.terrace, pool: done.pool})); return; }
@@ -3097,6 +3118,7 @@ function drawnWallsDialog() {
     h('div', {class: 'actions', style: 'align-items:center;gap:10px;justify-content:flex-start'},
       h('label', {}, t('Storey')), levelOf, h('label', {}, t('Wall height (m)')), heightOf,
       h('label', {}, t('House width (m)')), widthOf, depthNote),
+    sameNote,
     canvas, counts, outdoorRow,
     h('p', {class: 'note small'}, h('span', {style: `color:${colours.door}`}, '■ '), t('door'), '  ', h('span', {style: `color:${colours.window}`}, '■ '), t('window'), '  ',
       h('span', {style: `color:${colours.opening}`}, '■ '), t('way through'), '  ', h('span', {style: 'color:#999'}, '□ '), t('empty'), '  ',

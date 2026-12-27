@@ -1,5 +1,8 @@
 # Previs 3D: versions / versions
 
+## v259
+- **Parets dibuixades: una planta i després l'altra, i totes dues juntes.** Quan obres el PSD d'una altra planta, si el nom del fitxer no diu quina és, Previs ja no proposa la mateixa planta que acabes de fer (la substituïa), sinó la següent de dalt. Si tries una planta que ja té parets, t'avisa abans de substituir-les. Si el plànol és de la mateixa mida que el d'una planta ja feta (els plànols d'una casa), agafa la seva escala i el seu lloc: la planta nova va just a sobre, i si és més petita o reculada queda on la posa el dibuix (abans es centrava sobre la de sota). En acabar, si n'hi ha dues o més, es veu tota la casa.
+
 ## v258
 - **Les parets del PSD, tal com estan dibuixades.** Per construir només l'estructura del teu Photoshop (la capa vermella «Murs»), sense buscar habitacions, el camí és **«Parets dibuixades al plànol (PSD)»** (menú d'afegir). Ara també s'hi arriba des de «Una casa a partir dels plànols», amb el botó **«Només les parets del PSD, tal com són…»**, al costat d'«Estructura corregida…». Les portes i finestres surten de les seves capes.
 - **Les parets pintades a traços ja no es perden.** Una paret de la capa feta amb traços trencats (com la de sobre del bany de la planta 1) era un munt de trossets, i els petits es llençaven: la paret desapareixia. Ara els talls curts al llarg d'una paret (molt menys que una porta) es tanquen abans de quadrar-la, i només es treuen les taques soltes que no toquen cap paret. Provat amb el PSD de la planta 1: totes les parets vermelles hi són, amb 4 portes i 5 finestres.

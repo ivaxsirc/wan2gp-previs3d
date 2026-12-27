@@ -215,3 +215,30 @@ def placed_parts(item: dict[str, Any], whole_low: list[float], whole_high: list[
         out.append({"position": [round(float(value), 4) for value in position], "rotation": rotation,
                     "size": {"w": round(float(extent_part[0]), 4), "h": round(float(extent_part[1]), 4), "d": round(float(extent_part[2]), 4)}})
     return out
+
+
+def camera_from_pose(camera: dict[str, Any], frame_aspect: float, distance: float = 5.0) -> dict[str, Any]:
+    """v287: a set camera standing exactly where a photo's camera was (Grog3D's, moved with the mesh): its position, the point it looks
+    at, its roll (three.js: lookAt with the world's up, then turned about its own axis) and its lens (36 mm film across the longer side,
+    as the set's cameras), for the photo shown whole in the frame (contain): its height fills the frame when it is narrower, its width
+    when it is wider."""
+    pose = np.array(camera["camera_to_world"], dtype=np.float64)
+    right, up, back = pose[:3, 0], pose[:3, 1], pose[:3, 2]
+    forward = -back / np.linalg.norm(back)
+    position = pose[:3, 3]
+    plain_right = np.cross(forward, [0.0, 1.0, 0.0])
+    plain_right /= max(np.linalg.norm(plain_right), 1e-9)
+    plain_up = np.cross(plain_right, forward)
+    roll = float(np.degrees(np.arctan2(-np.dot(up, plain_right), np.dot(up, plain_up))))
+    k = np.array(camera["intrinsics"], dtype=np.float64)
+    width, height = float(camera["width"]), float(camera["height"])
+    photo_aspect = width / height
+    if photo_aspect <= frame_aspect:
+        tan_half = (height / 2) / k[1, 1]
+    else:
+        tan_half = (width / 2) / k[0, 0] / frame_aspect
+    film_height = 36.0 / max(frame_aspect, 1.0)
+    lens = (film_height / 2) / tan_half
+    return {"position": [round(float(value), 4) for value in position],
+            "target": [round(float(value), 4) for value in position + forward * distance],
+            "roll": round(roll, 3), "lens": round(float(lens), 3)}

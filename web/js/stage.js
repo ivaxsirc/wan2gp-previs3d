@@ -573,7 +573,9 @@ export class Stage {
     for (const entry of this.cameras.values()) {
       const selected = this.selection?.kind === 'camera' && this.selection.id === entry.data.id;
       // The camera "Free view" stands where the view was last captured from: drawn only when chosen in the list.
-      entry.helper.visible = entry.proxy.visible = (!shot || entry !== shot) && (entry.data.id !== 'cam_free' || selected);
+      // (v287: nor one standing where the shot camera is, which would fill its view from inside)
+      const beside = shot && entry !== shot && entry.camera.position.distanceTo(shot.camera.position) < 0.5;
+      entry.helper.visible = entry.proxy.visible = (!shot || entry !== shot) && !beside && (entry.data.id !== 'cam_free' || selected);
       // A camera's cuts as red sheets: only for the camera selected, in the free view (through a camera they would hide the set).
       for (const sheet of entry.cutSheets || []) sheet.visible = !shot && selected;
     }
@@ -598,7 +600,9 @@ export class Stage {
       this.applySplatCleanup();
       const removed = this.removedNodes(shot);
       for (const node of removed) node.visible = false;
+      const restorePlate = this.applyPlateBackground(shot);  // v287
       renderer.render(this.scene, shot.camera);
+      restorePlate();
       for (const node of removed) node.visible = true;
       renderer.clippingPlanes = [];
       renderer.setScissorTest(false);
@@ -1335,12 +1339,88 @@ export class Stage {
     this.requestRender();
   }
 
+  // v287: a camera's picture as its frames' background (the photo's own camera, matched exactly). The 3D figures and things stand
+  // over it; a Grog3D scan is drawn into the depth only, so it still hides what stands behind it but shows the photo; looked at closer by
+  // a crop of the camera's view (setViewOffset), which keeps the perspective exact.
+  plateTexture(src) {
+    this.plateTextures = this.plateTextures || new Map();
+    if (!this.plateTextures.has(src)) {
+      const record = {texture: null};
+      record.ready = new THREE.TextureLoader().loadAsync(this.fileUrl(src)).then((texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        record.texture = texture;
+        this.requestRender();
+        return texture;
+      }).catch(() => null);
+      this.plateTextures.set(src, record);
+    }
+    return this.plateTextures.get(src);
+  }
+
+  plateZoom(data) {
+    const zoom = Math.max(1, Math.min(8, Number(data.plate_zoom) || 1));
+    const half = 0.5 / zoom;
+    const cx = Math.min(1 - half, Math.max(half, Number(data.plate_cx ?? 0.5)));
+    const cy = Math.min(1 - half, Math.max(half, Number(data.plate_cy ?? 0.5)));
+    return {zoom, x0: cx - half, y0: cy - half};
+  }
+
+  applyPlateBackground(entry) {
+    const data = entry?.data;
+    if (!data?.plate || !data.plate_background) return () => {};
+    const record = this.plateTexture(data.plate);
+    const texture = record.texture;
+    if (!texture?.image) return () => {};
+    // the picture shown whole in the full frame (contain), then the part the zoom looks at
+    const frameAspect = ASPECTS[this.aspect] || 16 / 9;
+    const pictureAspect = texture.image.width / Math.max(1, texture.image.height);
+    const width = pictureAspect >= frameAspect ? 1 : pictureAspect / frameAspect;
+    const height = pictureAspect >= frameAspect ? frameAspect / pictureAspect : 1;
+    const left = (1 - width) / 2, bottom = (1 - height) / 2;
+    const {zoom, x0, y0} = this.plateZoom(data);
+    const up0 = 1 - y0 - 1 / zoom;
+    texture.matrixAutoUpdate = true;
+    texture.center.set(0, 0);
+    texture.rotation = 0;
+    texture.repeat.set(1 / (zoom * width), 1 / (zoom * height));
+    texture.offset.set((x0 - left) / width, (up0 - bottom) / height);
+    texture.updateMatrix();
+    const background = this.scene.background;
+    this.scene.background = texture;
+    // the scan drawn first, solid and into the depth only: what stands behind it fails the depth test and the photo shows there
+    const muted = [], ordered = [];
+    for (const object of this.objects.values()) {
+      if (!object.data.scan_mesh) continue;
+      object.node.traverse((child) => {
+        if (!child.isMesh) return;
+        ordered.push([child, child.renderOrder]);
+        child.renderOrder = -1000;
+        for (const material of [child.material].flat()) {
+          if (!material || material.colorWrite === false) continue;
+          muted.push([material, material.transparent, material.depthWrite, material.depthTest]);
+          Object.assign(material, {colorWrite: false, transparent: false, depthWrite: true, depthTest: true});
+        }
+      });
+    }
+    return () => {
+      this.scene.background = background;
+      for (const [material, transparent, depthWrite, depthTest] of muted) Object.assign(material, {colorWrite: true, transparent, depthWrite, depthTest});
+      for (const [child, order] of ordered) child.renderOrder = order;
+    };
+  }
+
   applyLens(entry) {
     // The cut is the camera's near plane: walls and anything else nearer than it are not drawn, in the view and in captured frames.
     const cut = (entry.data.cut_planes || []).length ? 0 : Math.max(0, entry.data.cut || 0);
     entry.camera.near = Math.max(0.05, cut);
     entry.camera.far = Math.max(2000, cut + 100);
     entry.camera.setFocalLength(entry.data.lens);
+    if (entry.data.plate && entry.data.plate_background && (Number(entry.data.plate_zoom) || 1) > 1) {  // v287: a crop of its view
+      const {zoom, x0, y0} = this.plateZoom(entry.data);
+      const full = 1000;
+      const wide = full * (entry.camera.aspect || 1);
+      entry.camera.setViewOffset(wide, full, x0 * wide, y0 * full, wide / zoom, full / zoom);
+    } else if (entry.camera.view) entry.camera.clearViewOffset();
     entry.camera.updateProjectionMatrix();
     const outline = entry.helper.userData.outline;
     outline.near = Math.max(0.15, cut || this.cutDistance(entry) || 0);  // the drawn frustum starts where the cut is, so the cut can be seen
@@ -2018,8 +2098,11 @@ export class Stage {
         this.applySplatCleanup();
         await this.spark.update({scene: this.scene, camera});  // the splats sorted for this camera before the picture is taken
       }
+      if (entry.data.plate && entry.data.plate_background) await this.plateTexture(entry.data.plate).ready;  // v287: its background
+      const restorePlate = this.applyPlateBackground(entry);
       renderer.render(this.scene, camera);
       clay = renderer.domElement.toDataURL('image/png');
+      restorePlate();
       showSplats = this.hideSplats();
       const [near, far] = this.depthRange(camera);
       depthMaterial.uniforms.near.value = near;

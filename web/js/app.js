@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '286';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '287';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -1389,6 +1389,29 @@ function renderScanMeshFields(panel, item) {
     } catch (error) { splitNote.textContent = ''; fail(error); }
     splitButton.disabled = false;
   }}, t('Split it into objects'));
+  // v287: a camera where each of the scan's photos was taken, the photo as its frames' background
+  if (item.mesh_cameras && (item.sources || []).length) {
+    const ticks = item.sources.map((source, index) => ({source, box: h('input', {type: 'checkbox', checked: index === 0})}));
+    const camerasButton = h('button', {class: 'plain', onclick: async () => {
+      const photos = ticks.filter((entry) => entry.box.checked).map((entry) => entry.source.name);
+      if (!photos.length) { toast(t('Tick at least one photo.')); return; }
+      camerasButton.disabled = true;
+      try {
+        await save();
+        const result = await api.photoCameras(state.scene.id, item.id, photos);
+        adoptServerScene(result.scene);
+        setView(result.cameras[0]);
+        toast(t('{count} cameras where the photos were taken: look through one and put people and things in front of its photo.', {count: result.cameras.length}));
+      } catch (error) { fail(error); }
+      camerasButton.disabled = false;
+    }}, t('Make the cameras'));
+    panel.append(h('div', {class: 'section'},
+      h('h4', {}, t('The scan\'s photos as backgrounds')),
+      h('p', {class: 'note'}, t('A camera exactly where each ticked photo was taken, with the photo as the background of its frames: put 3D people and things over it, look closer, sharpen it, and make it more real.')),
+      h('div', {style: 'display:flex;flex-wrap:wrap;gap:6px'}, ...ticks.map(({source, box}) => h('label', {class: 'check', style: 'display:flex;flex-direction:column;align-items:center;gap:2px'},
+        h('img', {src: api.fileUrl(state.scene.id, source.path), alt: '', style: 'height:44px;border-radius:3px'}), h('span', {}, box, ' ', source.name.replace('photo', t('photo')))))),
+      h('div', {class: 'actions'}, camerasButton)));
+  }
   panel.append(h('div', {class: 'section'},
     h('h4', {}, t('The things in the scan')),
     h('p', {class: 'note'}, item.mesh_cameras
@@ -1554,7 +1577,40 @@ function renderCameraInspector(panel, camera) {
     });
     input.click();
   };
+  // v287: the picture as the frames' own background (a scan photo's camera, matched exactly): 3D figures and things over it
   if (camera.plate) {
+    plateSection.append(h('label', {class: 'check', title: t('The picture is the background of this camera\'s view and of its frames. A scan (Grog3D) is not drawn: it only hides what stands behind it in the picture. Put 3D people and things over it, capture, and then make it more real so that it is all one photo.')},
+      h('input', {type: 'checkbox', checked: Boolean(camera.plate_background), onchange: (event) => {
+        changeCamera(camera, {plate_background: event.target.checked, ...(event.target.checked ? {plate_opacity: 1, plate_scale: 1, plate_x: 0, plate_y: 0} : {plate_zoom: 1})});
+        if (state.view !== camera.id) setView(camera.id);
+        refreshPlate(); stage.requestRender(); renderInspector();
+      }}), t('The picture is the background of the frames (3D figures over it)')));
+  }
+  if (camera.plate && camera.plate_background) {
+    const redraw = () => { stage.placeCamera?.(stage.cameras.get(camera.id)); stage.requestRender(); };
+    plateSection.append(fieldRow(t('Closer'), slider(camera.plate_zoom || 1, 1, 4, 0.05, (value, final) => { changeCamera(camera, {plate_zoom: value}, final); redraw(); if (final) renderInspector(); }), t('1: the whole picture')));
+    if ((camera.plate_zoom || 1) > 1) {
+      plateSection.append(fieldRow(t('Left / right'), slider(camera.plate_cx ?? 0.5, 0, 1, 0.005, (value, final) => { changeCamera(camera, {plate_cx: value}, final); redraw(); })));
+      plateSection.append(fieldRow(t('Up / down'), slider(camera.plate_cy ?? 0.5, 0, 1, 0.005, (value, final) => { changeCamera(camera, {plate_cy: value}, final); redraw(); })));
+    }
+    const sharpen = (factor) => async (event) => {
+      event.target.disabled = true;
+      try {
+        const job = await api.sharpenPlate(state.scene.id, camera.id, factor);
+        state.jobs.push(job); renderJobs(); pollJobs();
+        const done = await waitForJob(job.id);
+        if (done.status !== 'done') throw new Error(done.error || t('The picture could not be sharpened.'));
+        adoptServerScene(done.result.scene);
+        toast(t('The picture is sharper now (×{factor}).', {factor}));
+      } catch (error) { fail(error); }
+      event.target.disabled = false;
+    };
+    plateSection.append(h('div', {class: 'actions'},
+      h('button', {class: 'plain', onclick: sharpen(2)}, t('Larger and sharper ×2 (ImageSR)')),
+      h('button', {class: 'plain', onclick: sharpen(1)}, t('Sharper, same size (ImageSR)'))));
+    plateSection.append(h('p', {class: 'note'}, t('The camera stands exactly where the photo was taken. Do not move it or change its lens: look closer with «Closer». Put people and things in front: the scan hides them where something of the photo stands before them. Capture, then «Realistic» or «Make it more real» joins them into one photo.')));
+  }
+  if (camera.plate && !camera.plate_background) {
     plateSection.append(fieldRow(t('Opacity'), slider(camera.plate_opacity ?? 0.5, 0, 1, 0.05, (value, final) => { changeCamera(camera, {plate_opacity: value}, final); refreshPlate(); })));
     plateSection.append(fieldRow(t('Size'), slider(camera.plate_scale || 1, 0.2, 3, 0.01, (value, final) => { changeCamera(camera, {plate_scale: value}, final); refreshPlate(); }), t('1: as large as fits the frame')));
     plateSection.append(fieldRow(t('Left / right'), slider(camera.plate_x || 0, -0.5, 0.5, 0.005, (value, final) => { changeCamera(camera, {plate_x: value}, final); refreshPlate(); })));
@@ -1568,10 +1624,10 @@ function renderCameraInspector(panel, camera) {
     }
     plateSection.append(h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: choosePlate}, t('Another picture…')),
       h('button', {class: 'plain', onclick: () => { changeCamera(camera, {plate: ''}); refreshPlate(); renderInspector(); }}, t('Remove the picture'))));
-  } else {
+  } else if (!camera.plate) {
     plateSection.append(h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: choosePlate}, t('Choose a picture…'))));
   }
-  plateSection.append(h('p', {class: 'note'}, t('Look through the camera with the picture over it. First match the camera: change the lens, the position and "Looks at" until the floor, the walls and the corners fall on the picture’s. Then move and scale the objects onto it. The picture never goes into frames.')));
+  if (!camera.plate_background) plateSection.append(h('p', {class: 'note'}, t('Look through the camera with the picture over it. First match the camera: change the lens, the position and "Looks at" until the floor, the walls and the corners fall on the picture’s. Then move and scale the objects onto it. The picture never goes into frames.')));
   panel.append(plateSection);
   const shots = state.sr.production?.shots || [];
   if (shots.length) {
@@ -1767,7 +1823,7 @@ function refreshPlate() {
   const plate = $('#plate');
   if (!plate) return;
   const camera = state.view !== 'editor' ? findCamera(state.view) : null;
-  const src = camera?.plate ? api.fileUrl(state.scene.id, camera.plate) : '';
+  const src = camera?.plate && !camera.plate_background ? api.fileUrl(state.scene.id, camera.plate) : '';  // v287: a background is drawn by the set
   plate.hidden = !src;
   if (src && plate.dataset.src !== src) { plate.src = src; plate.dataset.src = src; }
   if (src) {

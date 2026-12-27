@@ -27,7 +27,7 @@ from . import bodypose
 from . import sceneobjects
 from . import difix as difix_module
 from . import weights as weights_module
-from .scenes import POSES, SHAPES, RevisionConflict, SceneStore
+from .scenes import POSES, SHAPES, RevisionConflict, SceneStore, new_id
 
 DEFAULT_CONFIG = {
     "image_model": "minimax_h3_image_pruned",      # the picture an object's mesh is made from
@@ -5301,12 +5301,12 @@ class PrevisService:
         print(f"[Previs 3D] Texturing afterwards: {[(path.name, glb_textured(path)) for path in files]}")
         return textured[-1] if textured else None
 
-    def _sharpen_picture(self, job: Job, picture: Path, creativity: int = 3, low: float = 0.0, high: float = 1.0) -> Path:
+    def _sharpen_picture(self, job: Job, picture: Path, creativity: int = 3, low: float = 0.0, high: float = 1.0, factor: int = 1) -> Path:
         """v226: Kandinsky ImageSR 2.0 Flash at ×1 (WanGP 24): the same picture, the same size, sharper and with finer real detail.
         Creativity 0 to 8: how freely it redraws the fine detail (low keeps small text and thin lines as they are)."""
         if job.cancelled:
             raise RuntimeError("Cancelled.")
-        method = "kandinsky_imagesr_flash*1"
+        method = f"kandinsky_imagesr_flash*{factor if factor in (1, 2, 4) else 1}"  # v287: ×2 and ×4 too (a background looked at closer)
         parameters = {"creativity": int(max(0, min(8, creativity)))}
         with self._gpu:
             session = self.plugin.deepy.web_session(self._workspace())
@@ -6876,6 +6876,79 @@ class PrevisService:
             return {"objects": made, "names": [change["name"] for change in changes], "scene": saved, "reused": reused}
 
         return self._start("split", scene_id, f"Split: {item.get('name') or 'scan'}", work)
+
+    def photo_cameras(self, scene_id: str, object_id: str, photos: list[str]) -> dict[str, Any]:
+        """v287 (the user: «the turnaround video's pictures are perfect: put them straight on the screen, closer, upscaled, with real 3D
+        figures over them, and then make it all more real»): a set camera standing exactly where each chosen photo of a Grog3D scan was
+        taken (its camera moved with the mesh, and with the scan as it stands in the set now), the photo as its frames' background."""
+        from .scansplit import _turn, camera_from_pose
+        scene = self.store.get(scene_id)
+        item = next((entry for entry in scene["objects"] if entry["id"] == object_id), None)
+        if item is None or not item.get("scan_mesh") or not item.get("mesh_cameras") or not item.get("sources"):
+            raise ValueError("Choose a Grog3D scan made with version 281 or later (it keeps its cameras).")
+        folder = self.store.folder(scene_id)
+        data = json.loads((folder / item["mesh_cameras"]).read_text(encoding="utf-8"))
+        poses = {entry.get("source"): entry for entry in data.get("cameras") or []}
+        paths = {entry.get("name"): entry.get("path") for entry in item["sources"]}
+        # the mesh as it stands now: its bottom centre at its position, turned and scaled as the set shows it
+        low, high = (np.array(corner, dtype=float) for corner in (item.get("scan_bounds") or [[0, 0, 0], [1, 1, 1]]))
+        extent = np.maximum(high - low, 1e-6)
+        size = item.get("size") or {}
+        wanted = np.array([float(size.get("w") or extent[0]), float(size.get("h") or extent[1]), float(size.get("d") or extent[2])])
+        scale = float(np.min(wanted / extent))
+        base = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
+        turn = _turn([float(value) for value in (item.get("rotation") or [0, 0, 0])[:3]])
+        origin = np.array([float(value) for value in (item.get("position") or [0, 0, 0])[:3]])
+        aspect = {"16:9": 16 / 9, "9:16": 9 / 16, "4:3": 4 / 3, "3:4": 3 / 4, "1:1": 1.0, "21:9": 21 / 9, "2.39:1": 2.39}.get(scene.get("aspect") or "16:9", 16 / 9)
+        made = []
+        for name in photos:
+            pose, path = poses.get(name), paths.get(name)
+            if pose is None or not path or not (folder / path).is_file():
+                continue
+            matrix = np.array(pose["camera_to_world"], dtype=float)
+            moved = np.eye(4)
+            moved[:3, :3] = turn @ matrix[:3, :3]
+            moved[:3, 3] = origin + turn @ ((matrix[:3, 3] - base) * scale)
+            placed = camera_from_pose({**pose, "camera_to_world": moved.tolist()}, aspect)
+            made.append({"id": new_id("cam"), "name": f"{item.get('name') or 'Scan'}: {name}", **placed, "plate": path, "plate_opacity": 1.0,
+                         "plate_background": True, "plate_zoom": 1.0, "plate_cx": 0.5, "plate_cy": 0.5,
+                         "notes": "The photo's own camera (Grog3D), the photo as the frames' background"})
+        if not made:
+            raise ValueError("None of those photos has a camera in the scan.")
+        # made again (the scan moved, or the button pressed twice): the camera of the same photo is put right, not doubled
+        cameras = list(scene["cameras"])
+        for camera in made:
+            twin = next((index for index, entry in enumerate(cameras) if entry.get("plate_background") and entry.get("name") == camera["name"]), None)
+            if twin is None:
+                cameras.append(camera)
+            else:
+                camera["id"] = cameras[twin]["id"]
+                cameras[twin] = {**cameras[twin], **{key: camera[key] for key in ("position", "target", "roll", "lens", "plate")}}
+        scene["cameras"] = cameras
+        saved = self.store.save(scene_id, scene, author="review")
+        print(f"[Previs 3D] Cameras from the scan's photos: {', '.join(camera['name'] for camera in made)}")
+        return {"cameras": [camera["id"] for camera in made], "scene": saved}
+
+    def sharpen_plate(self, scene_id: str, camera_id: str, factor: int = 2, creativity: int = 2) -> dict[str, Any]:
+        """v287: a camera's background picture made sharper (ImageSR 2.0 Flash ×1) or larger (×2, ×4), to look at it closer."""
+        scene = self.store.get(scene_id)
+        camera = next((entry for entry in scene["cameras"] if entry["id"] == camera_id), None)
+        if camera is None or not camera.get("plate"):
+            raise ValueError("This camera has no picture.")
+        source = self.store.resolve(scene_id, camera["plate"])
+
+        def work(job: Job) -> dict[str, Any]:
+            job.update(text=f"Kandinsky ImageSR 2.0 Flash ×{factor} on the camera's picture", progress=0.05)
+            picture = self._sharpen_picture(job, source, creativity, 0.05, 0.95, factor)
+            kept = self.store.keep_file(scene_id, picture, "plates", f"{Path(camera['plate']).stem}_x{factor}")
+            current = self.store.get(scene_id)
+            for entry in current["cameras"]:
+                if entry["id"] == camera_id:
+                    entry["plate"] = kept
+            saved = self.store.save(scene_id, current, author="review")
+            return {"plate": kept, "scene": saved}
+
+        return self._start("look", scene_id, f"Sharper picture ×{factor}", work)
 
     def reconstruct(self, scene_id: str, pictures: list[Path], video: Path | None, model: str, name: str, size: str = "room",
                     options: dict[str, Any] | None = None) -> dict[str, Any]:

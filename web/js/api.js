@@ -111,6 +111,8 @@ export const api = {
   describe: (id, pictures) => call('POST', `${BASE}/scenes/${id}/describe`, form({pictures})),
   installPoseLora: (id) => call('POST', `${BASE}/scenes/${id}/pose-lora`),  // v235
   installAnyangle: (id) => call('POST', `${BASE}/scenes/${id}/anyangle-lora`),
+  photoCameras: (id, objectId, photos) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/photo-cameras`, form({photos: photos.join('|')})),  // v287
+  sharpenPlate: (id, cameraId, factor = 2) => call('POST', `${BASE}/scenes/${id}/cameras/${cameraId}/plate-sharpen`, form({factor})),
   splitScan: (id, objectId, words = '') => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/split`, form({words})),  // v281
   realismLora: () => call('GET', `${BASE}/realism-lora`),  // v280
   installRealismLora: (id) => call('POST', `${BASE}/scenes/${id}/realism-lora`),

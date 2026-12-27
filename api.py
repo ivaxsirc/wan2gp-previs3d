@@ -466,6 +466,21 @@ def create_app(service) -> FastAPI:
             chosen = {}
         return service.reconstruct(scene_id, pictures, video, model, name, size, chosen if isinstance(chosen, dict) else {})
 
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/photo-cameras")
+    def photo_cameras(scene_id: str, object_id: str, photos: str = Form("")):
+        """v287: cameras where the scan's photos were taken, each photo as its frames' background."""
+        try:
+            return service.photo_cameras(scene_id, object_id, [name for name in photos.split("|") if name])
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/cameras/{camera_id}/plate-sharpen")
+    def plate_sharpen(scene_id: str, camera_id: str, factor: int = Form(2)):
+        try:
+            return service.sharpen_plate(scene_id, camera_id, factor if factor in (1, 2, 4) else 2)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/split")
     def split_scan(scene_id: str, object_id: str, words: str = Form("")):
         """v281: a Grog3D scan split into the things in it, each its own object."""

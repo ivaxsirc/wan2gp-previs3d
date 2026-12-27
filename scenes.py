@@ -298,6 +298,10 @@ def normalize_camera(raw: Any, taken: set[str], index: int) -> dict[str, Any] | 
             "plate": _text(raw.get("plate"), 300), "plate_opacity": _number(raw.get("plate_opacity"), 0.5, 0.0, 1.0),
             # its size (1: as large as fits the frame) and its shift, as shares of the frame
             "plate_scale": _number(raw.get("plate_scale"), 1.0, 0.2, 5.0), "plate_x": _number(raw.get("plate_x"), 0.0, -1.0, 1.0),
+            # v287: the picture as the frames' own background (a photo's camera matched exactly): the 3D figures and things over it, the
+            # scan only hiding what stands behind it; looked at closer (zoom) about a point of the picture (shares, from the top left)
+            "plate_background": bool(raw.get("plate_background")), "plate_zoom": _number(raw.get("plate_zoom"), 1.0, 1.0, 8.0),
+            "plate_cx": _number(raw.get("plate_cx"), 0.5, 0.0, 1.0), "plate_cy": _number(raw.get("plate_cy"), 0.5, 0.0, 1.0),
             "plate_y": _number(raw.get("plate_y"), 0.0, -1.0, 1.0),
             # the picture thrown from this camera onto the clay (camera projection): the set takes its real colours, in frames too
             "project": bool(raw.get("project")),

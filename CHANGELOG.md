@@ -1,5 +1,10 @@
 # Previs 3D: versions / versions
 
+## v287
+- **Les fotos de l'escaneig com a fons, amb figures 3D a sobre.** A l'inspector d'un escaneig de Grog3D (fet amb la v281 o després), «Les fotos de l'escaneig com a fons»: marques les fotos (les del vídeo de la volta, per exemple) i «Fes les càmeres» posa una càmera exactament on es va fer cada foto (la posició, el gir i la lent de Grog3D, també si després has mogut, girat o escalat l'escaneig), amb la foto com a fons dels fotogrames.
+- **A la càmera, «La imatge és el fons dels fotogrames (figures 3D a sobre)».** La foto es veu sencera darrere el plató, a la vista i a la captura; l'escaneig no es dibuixa, però s'hi dibuixa primer «invisible» perquè les persones i coses 3D que hi posis quedin amagades allà on alguna cosa de la foto és davant seu. «Apropa» (1 a 4) i la posició retallen la vista de la càmera (no canvia la lent ni la perspectiva: les figures continuen encaixant). «Més gran i més nítida ×2» i «Més nítida» passen la foto per l'ImageSR 2.0 Flash (×2 o ×1) per quan t'hi apropes. Després, «Realista» o «Fes-la més realista» ho uneix en una sola foto.
+- Si tornes a fer les càmeres, les de la mateixa foto es corregeixen en lloc de duplicar-se; mirant per una càmera, les altres que són al mateix lloc no es dibuixen.
+
 ## v286
 - **En separar un escaneig, es reaprofiten les imatges soles que ja tenies.** Cada peça nova busca entre els objectes de l'escena un que tingui imatge sola (dibuixada o pujada a la revisió) i que sigui al seu lloc (dins de 0,6 m o de la seva mida), primer els del mateix tipus pel nom («Cadira 1» → «Cadira de fusta»). Si en troba un, la peça es queda amb aquella imatge en lloc del retall automàtic de la foto; cada objecte antic es fa servir una sola vegada. L'avís en acabar diu quines s'han reaprofitat. Els objectes antics no s'esborren.
 

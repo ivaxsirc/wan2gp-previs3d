@@ -466,6 +466,14 @@ def create_app(service) -> FastAPI:
             chosen = {}
         return service.reconstruct(scene_id, pictures, video, model, name, size, chosen if isinstance(chosen, dict) else {})
 
+    @app.post("/api/scenes/{scene_id}/place-in-photo")
+    def place_in_photo(scene_id: str, picture: str = Form(...), text: str = Form("")):
+        """v288: where a sentence puts a person, found in a camera's background photo."""
+        try:
+            return service.place_in_photo(scene_id, picture, text)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/photo-cameras")
     def photo_cameras(scene_id: str, object_id: str, photos: str = Form("")):
         """v287: cameras where the scan's photos were taken, each photo as its frames' background."""

@@ -1409,6 +1409,30 @@ export class Stage {
     };
   }
 
+  // v288: the point of the set seen at a spot of a camera's background photo (shares of the photo, from its top left): the ray from that
+  // camera through the spot, onto the scan (or whatever else is there). null when nothing is hit.
+  async pointOnPicture(cameraId, u, v) {
+    const entry = this.cameras.get(cameraId);
+    if (!entry?.data.plate) return null;
+    const record = this.plateTexture(entry.data.plate);
+    const texture = record.texture || await record.ready;
+    if (!texture?.image) return null;
+    const frameAspect = ASPECTS[this.aspect] || 16 / 9;
+    const pictureAspect = texture.image.width / Math.max(1, texture.image.height);
+    const width = pictureAspect >= frameAspect ? 1 : pictureAspect / frameAspect;
+    const height = pictureAspect >= frameAspect ? frameAspect / pictureAspect : 1;
+    const {zoom, x0, y0} = this.plateZoom(entry.data);
+    const fx = ((1 - width) / 2 + u * width - x0) * zoom;  // across the camera's view (its zoomed crop)
+    const fy = ((1 - height) / 2 + v * height - y0) * zoom;  // down it
+    entry.camera.aspect = frameAspect;
+    this.applyLens(entry);
+    entry.camera.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(new THREE.Vector2(fx * 2 - 1, 1 - fy * 2), entry.camera);
+    const owner = (object) => { let node = object; while (node && !node.userData.objectId) node = node.parent; return node?.userData.objectId; };
+    const hit = this.raycaster.intersectObjects(this.content.children, true).find((found) => found.object.isMesh && !found.object.userData.helper);
+    return hit ? {point: hit.point.toArray(), id: owner(hit.object) || null} : null;
+  }
+
   applyLens(entry) {
     // The cut is the camera's near plane: walls and anything else nearer than it are not drawn, in the view and in captured frames.
     const cut = (entry.data.cut_planes || []).length ? 0 : Math.max(0, entry.data.cut || 0);

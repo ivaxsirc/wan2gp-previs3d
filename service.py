@@ -12193,6 +12193,72 @@ class PrevisService:
         crop = look_crop(folder, looks[object_id], folder / "looks" / f"crop_{object_key(object_id)}_{uuid.uuid4().hex[:6]}.jpg")
         return {"object": object_id, "look": crop.relative_to(folder).as_posix() if crop else None, "spot": looks[object_id]}
 
+    PERSON_WORDS = {"person", "man", "woman", "child", "dog", "cat"}
+
+    def place_in_photo(self, scene_id: str, picture: str, text: str) -> dict[str, Any]:
+        """v288 (the user: «a woman sitting at the edge of the pool with her feet in it: with one flat picture it asks me to say where or
+        click»): the place a sentence names (the pool, the tree, the lawn), found by SAM 3 in a camera's background photo, and the spot the
+        sentence means there, as shares of the photo: by its edge nearest the camera, inside it (its middle), on it (its top) or in front
+        of it; and its middle, to face it. The set turns those into points on the scan from the photo's own camera."""
+        from .samwords import from_dictionary
+        folder = self.store.folder(scene_id)
+        if ".." in picture or not (folder / picture).is_file():
+            raise ValueError("That photo is not in this scene.")
+        sentence = str(text or "").strip()[:400]
+        plain = re.sub(r"[^\w'·\- ]+", " ", sentence.lower())
+        words = plain.replace("'", " ").split()
+        place = None
+        for size in (3, 2, 1):  # the longest name first: «tauleta de nit» before «tauleta»
+            for start in range(len(words) - size + 1):
+                english = from_dictionary(" ".join(words[start:start + size]))
+                if english and english not in self.PERSON_WORDS:
+                    place = english
+                    break
+            if place:
+                break
+        how = ("inside" if re.search(r"(?<!\w)(dins|dintre|dentro|inside|in the water|a l aigua|en el agua)(?!\w)", plain) else
+               "edge" if re.search(r"(?<!\w)(vora|vorera|voreta|borde|orilla|edge|al costat|junto|next to|beside|by the)(?!\w)", plain) else
+               "on" if re.search(r"(?<!\w)(sobre|damunt|a sobre|encima|on top|on the)(?!\w)", plain) else "front")
+        if place is None:
+            raise ValueError("Say where (a pool, a tree, a table, the lawn…), or click where.")
+
+        def work(job: Job) -> dict[str, Any]:
+            import numpy as np
+            from PIL import Image
+            job.update(text=f"Finding “{place}” in the photo with SAM 3", progress=0.1)
+            try:
+                from shared.magic_mask import generate_image_mask
+            except ImportError as error:
+                raise RuntimeError("This WanGP has no SAM 3 (Magic Mask): update WanGP.") from error
+            with Image.open(folder / picture) as image:
+                photo = image.convert("RGB")
+            with self._gpu:
+                _, finds, _ = generate_image_mask(photo, place, colorize_objects=True, max_colored_objects=12)
+            pixels = np.asarray(finds.convert("RGB").resize(photo.size, Image.NEAREST))
+            colours, counts = np.unique(pixels.reshape(-1, 3), axis=0, return_counts=True)
+            chosen = [(count, colour) for colour, count in zip(colours, counts) if colour.any()]
+            if not chosen:
+                raise RuntimeError(f"SAM 3 found no “{place}” in this photo: click where.")
+            mask = (pixels == max(chosen, key=lambda entry: entry[0])[1]).all(axis=2)
+            ys, xs = np.nonzero(mask)
+            height, width = mask.shape
+            centre = [float(xs.mean() / width), float(ys.mean() / height)]
+            column = int(round(xs.mean()))
+            rows = np.nonzero(mask[:, max(0, column - 2): column + 3].any(axis=1))[0]
+            bottom, top = (int(rows.max()), int(rows.min())) if len(rows) else (int(ys.max()), int(ys.min()))
+            if how == "inside":
+                spot = centre
+            elif how == "on":
+                spot = [centre[0], float((top + (bottom - top) * 0.3) / height)]
+            elif how == "edge":  # just out of it, on its side nearest the camera (the pool's border, not its water)
+                spot = [float(column / width), float(min(height - 1, bottom + 0.012 * height) / height)]
+            else:  # in front of it
+                spot = [float(column / width), float(min(height - 1, bottom + 0.04 * height) / height)]
+            print(f"[Previs 3D] A person «{sentence[:60]}»: {place}, {how}, at {spot[0]:.3f}, {spot[1]:.3f} of the photo")
+            return {"place": place, "how": how, "spot": spot, "centre": centre}
+
+        return self._start("look", scene_id, f"Where: {place}", work)
+
     def find_in_photo(self, scene_id: str, picture: str, text: str) -> dict[str, Any]:
         """SAM 3 (WanGP's Magic Mask) finds things in one of the scene's photos by name ("bed", "lamp"), each one in a colour of its own:
         the review shows them and the user picks one as the thing's outline. SAM 3 understands English names."""

@@ -1,5 +1,9 @@
 # Previs 3D: versions / versions
 
+## v277
+- **Les fotos del vídeo de la casa ja no es perden si tanques el diàleg.** L'escena recorda l'últim vídeo i les fotos que hi has deixat (després d'afegir-ne o esborrar-ne). Quan tornes a obrir «Escaneja un lloc», l'apartat de l'edifici s'obre sol amb el vídeo i les fotos. Si el vídeo encara s'està fent, l'espera i hi posa les fotos quan acaba; si l'acaba amb el diàleg tancat, surt un avís. També val si reinicies WanGP.
+- El nombre triat (6, 8 o 16) ja compta des del primer vídeo.
+
 ## v276
 - **Les fotos del vídeo s'afegeixen, no se substitueixen.** «Afegeix-ne més del vídeo» suma 6, 8 o 16 fotos noves a les que ja tens (cap igual a les que hi ha, ni a les que has esborrat i tornes a tenir), ordenades segons on surten al vídeo; les teves fotos («+ Afegeix fotos») es queden al final. Un vídeo nou substitueix només les fotos del vídeo anterior.
 

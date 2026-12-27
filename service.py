@@ -5669,6 +5669,32 @@ class PrevisService:
             views.append(f"plates/{path.name}")
         return views
 
+    def orbit_last(self, scene_id: str) -> dict[str, Any]:
+        """v277: the last building video of the scene and the photos kept from it (plates/orbit_last.json), and the job still making one,
+        so Scan a place shows them again after it was closed (or the page reloaded) while the video was being made."""
+        path = self.store.folder(scene_id) / "plates" / "orbit_last.json"
+        try:
+            record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError):
+            record = {}
+        folder = self.store.folder(scene_id)
+        record["views"] = [view for view in record.get("views", []) if (folder / view).is_file()]
+        if record.get("video") and not (folder / record["video"]).is_file():
+            record = {"views": []}
+        with self._lock:
+            making = [job for job in self._jobs.values() if job.kind == "turnaround" and job.scene_id == scene_id
+                      and job.label == "Camera round the building" and job.status in ("queued", "running")]
+        record["job"] = making[-1].id if making else ""
+        return record
+
+    def orbit_keep(self, scene_id: str, video: str, views: list[str]) -> dict[str, Any]:
+        """v277: the photos of the building video the user keeps (after adding and removing)."""
+        folder = self.store.folder(scene_id)
+        (folder / "plates").mkdir(exist_ok=True)
+        record = {"video": video, "views": [view for view in views if view.startswith("plates/") and (folder / view).is_file()]}
+        (folder / "plates" / "orbit_last.json").write_text(json.dumps(record), encoding="utf-8")
+        return record
+
     def orbit_frames(self, scene_id: str, video: str, count: int, taken: list[int] | None = None) -> dict[str, Any]:
         """v275: the frames of a building's orbit video again, as many as asked (6, 8, 16…)."""
         import cv2
@@ -5684,7 +5710,7 @@ class PrevisService:
             raise ValueError("The video could not be read.")
         return {"views": self._spread_frames(scene_id, frames, max(1, min(64, int(count))), Path(video).stem, taken)}
 
-    def turnaround(self, scene_id: str, photo: Path, kind: str = "person", resolution: str = "") -> dict[str, Any]:
+    def turnaround(self, scene_id: str, photo: Path, kind: str = "person", resolution: str = "", count: int = 8) -> dict[str, Any]:
         building = kind in self.ORBIT_PROMPTS
         kept = self.store.keep_file(scene_id, photo, "plates", f"turn_{photo.stem}")
         source = self.store.resolve(scene_id, kept)
@@ -5727,7 +5753,9 @@ class PrevisService:
             if len(frames) < 8:
                 raise RuntimeError("The turnaround video has too few frames.")
             if building:  # the video goes to Scan a place, or the frames picked from it (v275: as many as asked, no repeats)
-                return {"video": kept_video, "views": self._spread_frames(scene_id, frames, 8, photo.stem), "model": model, "kind": kind}
+                views = self._spread_frames(scene_id, frames, int(count or 8), photo.stem)
+                self.orbit_keep(scene_id, kept_video, views)  # v277: found again when Scan a place opens, even if it was closed meanwhile
+                return {"video": kept_video, "views": views, "model": model, "kind": kind}
             # a whole turn over the video: front, right side, back, left side a quarter apart (the last frame is the front again)
             span = len(frames) - 1
             views = []

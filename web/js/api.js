@@ -62,7 +62,9 @@ export const api = {
   houseTour: (id) => call('POST', `${BASE}/scenes/${id}/house-tour`),  // v251
   cleanSketch: (id, file) => call('POST', `${BASE}/scenes/${id}/clean-sketch`, form({sketch: file})),  // v252
   storeyMove: (id, level, dx, dy, dz, scale) => call('POST', `${BASE}/scenes/${id}/storey-move`, form({level, dx, dy, dz, scale})),  // v265
-  turnaround: (id, photo, kind = 'person', resolution = '') => call('POST', `${BASE}/scenes/${id}/turnaround`, form({photo, kind, resolution})),
+  turnaround: (id, photo, kind = 'person', resolution = '', count = 8) => call('POST', `${BASE}/scenes/${id}/turnaround`, form({photo, kind, resolution, count})),
+  orbitLast: (id) => call('GET', `${BASE}/scenes/${id}/orbit-last`),  // v277
+  orbitKeep: (id, video, views) => call('POST', `${BASE}/scenes/${id}/orbit-keep`, form({video, views: views.join('|')})),
   orbitFrames: (id, video, count, taken = []) => call('POST', `${BASE}/scenes/${id}/orbit-frames`, form({video, count, taken: taken.join(',')})),  // v275  // v262
   installDeepbump: (id) => call('POST', `${BASE}/scenes/${id}/deepbump`),  // v255
   reliefUrl: (id, path) => `${BASE}/scenes/${id}/relief?path=${encodeURIComponent(path)}`,

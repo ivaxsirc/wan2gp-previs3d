@@ -323,14 +323,29 @@ def create_app(service) -> FastAPI:
         return service.model_from_photo(scene_id, object_id, how if how in ("auto", "object", "place") else "auto")
 
     @app.post("/api/scenes/{scene_id}/turnaround")
-    async def turnaround(scene_id: str, photo: UploadFile = File(...), kind: str = Form("person"), resolution: str = Form("")):
+    async def turnaround(scene_id: str, photo: UploadFile = File(...), kind: str = Form("person"), resolution: str = Form(""), count: int = Form(8)):
         """v262: one photo of a person turned round on the spot by a video model; its four views a quarter turn apart."""
         path = _temporary(photo, PICTURES)
         try:
             return await run_in_threadpool(service.turnaround, scene_id, path, kind if kind in ("arc", "full") else "person",
-                                           resolution if resolution in ("720p", "1080p") else "")
+                                           resolution if resolution in ("720p", "1080p") else "", max(1, min(64, count)))
         finally:
             path.unlink(missing_ok=True)
+
+    @app.get("/api/scenes/{scene_id}/orbit-last")
+    def orbit_last(scene_id: str):
+        """v277: the last building video, its kept photos and the job still making one."""
+        try:
+            return service.orbit_last(scene_id)
+        except KeyError as error:
+            raise HTTPException(404, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/orbit-keep")
+    def orbit_keep(scene_id: str, video: str = Form(...), views: str = Form("")):
+        try:
+            return service.orbit_keep(scene_id, video, [view for view in views.split("|") if view])
+        except KeyError as error:
+            raise HTTPException(404, str(error)) from error
 
     @app.post("/api/scenes/{scene_id}/orbit-frames")
     async def orbit_frames(scene_id: str, video: str = Form(...), count: int = Form(8), taken: str = Form("")):

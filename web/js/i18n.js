@@ -800,6 +800,7 @@ const CA = {
   'Hob': 'Fogons',
   'Kitchen sink': 'Pica de cuina',
   'Glass partition': 'Mampara de vidre',
+  'The video of the building is ready: open Scan a place to see its photos.': "El vídeo de l'edifici ja està fet: obre «Escaneja un lloc» per veure'n les fotos.",
   '{n} photos': "{n} fotos",
   'Add photos': "Afegeix fotos",
   '{n} photos will be reconstructed. Remove any repeated or blurred one with ✕.': "Es reconstruiran aquestes {n} fotos. Si en vols més, «Afegeix-ne més del vídeo» o «+ Afegeix fotos»; amb ✕ esborres les repetides o borroses.",

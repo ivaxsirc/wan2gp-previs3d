@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '266';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '267';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -3288,9 +3288,23 @@ function drawnWallsDialog() {
 // v187 (the user: «the real picture of the façade … join the two windows below and make them bigger, as like as it can»): a photo of
 // one side, marked in Photoshop: «Façana» the whole face corner to corner, «Finestres» each pane, «Portes» each door. The plugin
 // straightens the face and lays the openings on that side of the house, in metres.
-function facadePhotoDialog() {
+function facadePhotoDialog(given = null) {
   let read = null, photo = null;
   const file = h('input', {type: 'file', accept: '.psd'});
+  // v267: no PSD yet: the photo itself, marked by Magic Mask (and DeepBump's relief, when downloaded), to check here or in Photoshop
+  const photoFile = h('input', {type: 'file', accept: '.png,.jpg,.jpeg,.webp'});
+  photoFile.addEventListener('change', async () => {
+    if (!photoFile.files[0]) return;
+    try {
+      await save();
+      const job = await api.facadePhotoPropose(state.scene.id, photoFile.files[0]);
+      closeDialog();
+      state.jobs.push(job);
+      showBusy(job);
+      pollJobs();
+    } catch (error) { fail(error); }
+  });
+  const download = h('p', {class: 'note'});
   const side = h('select', {}, ...[['bottom', t('The bottom of the plan')], ['top', t('The top of the plan')], ['left', t('The left of the plan')], ['right', t('The right of the plan')]]
     .map(([value, label]) => h('option', {value}, label)));
   const status = h('p', {class: 'note'}, t('Choose the Photoshop file of the photo. On a layer «Murs» (or «Façana») outline or paint the whole face of the house, corner to corner (from an angle it slants: mark it as it is; the house\'s side may show too), and the frame\'s recesses. On «Finestres» each pane of glass, as far as it goes; on «Fustes» the wood panels; on «Portes», each door. Outlines or painted, both are read.'));
@@ -3352,11 +3366,8 @@ function facadePhotoDialog() {
     hit.kind = next[hit.kind] || hit.kind;
     draw();
   });
-  file.addEventListener('change', async () => {
-    if (!file.files[0]) return;
-    status.textContent = t('Reading the photo…');
-    try {
-      read = await api.facadePhoto(state.scene.id, file.files[0]);
+  const showRead = (result) => {
+      read = result;
       photo = null;
       if (read.photo) { photo = new Image(); photo.onload = draw; photo.src = api.fileUrl(state.scene.id, read.photo); }
       status.textContent = t('Left: the face you painted (yellow). Right: it straightened, with the openings where they will go on the house. Say which side of the plan the photo shows.');
@@ -3364,7 +3375,18 @@ function facadePhotoDialog() {
       sideRow.hidden = !read.side;
       if (read.side) sideRow.lastChild.textContent = t('The top storey\'s side shows in the photo too ({count} marks on it): build it as well', {count: read.side.openings.filter((o) => o.kind !== 'recess').length});
       if (read.top_storey) fitRow.lastChild.textContent = t('The top storey is narrower in the photo ({share} % of the one below): make it that size (its plan\'s shape kept)', {share: Math.round((read.top_storey[1] - read.top_storey[0]) * 100)});
+      if (read.psd) {
+        download.replaceChildren(h('a', {href: api.fileUrl(state.scene.id, read.psd), download: read.psd.split('/').pop(), class: 'button'}, t('Download the Photoshop file')), ' ',
+          t('Marked by Magic Mask{relief}: put it right in Photoshop if needed and choose it above.', {relief: read.relief ? t(' and DeepBump') : ''}),
+          read.doubtful ? ' ' + t('{count} windows or doors that do not sit back in the wall (a sign, a reflection?) are on the layer «Dubtoses», not built: paint them on «Finestres» if they are.', {count: read.doubtful}) : '');
+      }
       draw();
+  };
+  file.addEventListener('change', async () => {
+    if (!file.files[0]) return;
+    status.textContent = t('Reading the photo…');
+    try {
+      showRead(await api.facadePhoto(state.scene.id, file.files[0]));
     } catch (error) { status.textContent = ''; fail(error); }
   });
   const apply = async () => {
@@ -3385,6 +3407,7 @@ function facadePhotoDialog() {
   };
   const dialog = openDialog(h('h3', {}, t('Façade from a photo')), status,
     h('div', {class: 'field'}, h('label', {}, t('File')), file),
+    h('div', {class: 'field'}, h('label', {}, t('No PSD yet? The photo (Magic Mask marks it)')), photoFile), download,
     h('div', {class: 'field'}, h('label', {}, t('Side of the house')), side),
     h('div', {class: 'field'}, h('label', {}, t('How far the glass and wood sit back (m)')), depthOf),
     fitRow, sideRow,
@@ -3392,6 +3415,7 @@ function facadePhotoDialog() {
     h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', onclick: apply}, t('Build this side again'))));
   dialog.classList.add('wide');
   dialog.addEventListener('close', () => dialog.classList.remove('wide'), {once: true});
+  if (given) showRead(given);
 }
 
 // v192 (the user: «from the mesh, pick a thing and tell it: a window goes here»): the next click on the wall says where; a small form
@@ -7902,6 +7926,7 @@ async function finished(job) {
   if (job.kind === 'furnish' && job.status === 'done' && job.result?.furnish) { furnishReviewDialog(job.result); return; }
   if (job.kind === 'words' && job.status === 'done' && job.result?.words_edit) { wordsReviewDialog(job.result); return; }
   if (job.kind === 'words' && job.status === 'done' && job.result?.photo_check) { photoCheckReviewDialog(job.result); return; }
+  if (job.kind === 'facade' && job.status === 'done' && job.result?.facade_photo) { facadePhotoDialog(job.result); return; }  // v267
   if (job.kind === 'facade' && job.status === 'done' && job.result?.facade) { facadeReviewDialog(job.result); return; }
   if (job.kind === 'furniture' && job.status === 'done' && job.result?.furniture) { furniturePlanDialog(job.result); return; }  // v195
   if (job.kind === 'build' && job.status === 'done' && job.result?.house_look) {

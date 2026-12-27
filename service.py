@@ -8654,6 +8654,112 @@ class PrevisService:
                 "volume": any(item["kind"] == "recess" for item in openings),
                 "top_storey": top if top and (top[0] > 0.03 or top[1] < 0.97) else None, "side": side}
 
+    def facade_photo_propose(self, scene_id: str, photo: Path) -> dict[str, Any]:
+        """v267 (the user: «the façade from a photo: a first detection could be got»): the photo of the side of the house, marked by Magic
+        Mask before the user touches it: the house («Façana»), its windows («Finestres») and its doors («Portes»), each on its layer over
+        the photo, in a Photoshop file: read at once (as if the user had painted it) and kept to download, put right and bring back."""
+        from PIL import Image
+        from . import psdlayers
+        kept = self.store.keep_file(scene_id, photo, "plates", f"facade_{photo.stem}")
+        folder = self.store.folder(scene_id)
+        with Image.open(self.store.resolve(scene_id, kept)) as opened:
+            picture = opened.convert("RGB")
+        picture.thumbnail((2048, 2048))
+        rgb = np.asarray(picture)
+
+        def work(job: Job):
+            import cv2
+            try:
+                from shared import magic_mask
+                from shared.utils.download import process_files_def_if_needed
+            except ImportError as error:
+                raise RuntimeError("This needs WanGP's Magic Mask: update WanGP (version 24 or later).") from error
+            palette = [(number, 0, 0) for number in range(1, 101)]
+            found: dict[str, np.ndarray] = {}
+            with self._gpu:
+                job.update(text="Magic Mask looks for the house, its windows and its doors (the first time it downloads it)", progress=0.05)
+                process_files_def_if_needed(magic_mask.query_download_def())
+                for index, (layer, words) in enumerate((("Façana", ("house", "building")), ("Finestres", ("window",)), ("Portes", ("door",)))):
+                    mask = np.zeros(rgb.shape[:2], bool)
+                    for word in words:
+                        if job.cancelled:
+                            raise RuntimeError("Cancelled.")
+                        labels = magic_mask.generate_keyword_masks(rgb[None], [word], colorize_objects=True, color_palette=palette)[0, :, :, 0]
+                        mask |= np.asarray(labels) > 0
+                    found[layer] = mask
+                    job.update(text=f"Found: {layer}", progress=0.1 + 0.25 * (index + 1))
+            if found["Façana"].sum() < 0.02 * found["Façana"].size:
+                raise RuntimeError("Magic Mask found no house in the photo: mark it yourself in Photoshop (a layer «Façana»).")
+            # v267 (the user: «with DeepBump, as in v256»): the relief of the photo read by DeepBump (when downloaded), as a height: a
+            # window or a door sits back in the wall; something Magic Mask took for one that does not (a poster, a painted sign, a
+            # window's reflection on a car) goes to a layer of its own, «Dubtoses», for the user to look at
+            height_map = None
+            if self.deepbump_model() is not None:
+                try:
+                    job.update(text="DeepBump reads the relief of the façade", progress=0.8)
+                    small = np.asarray(Image.fromarray(rgb).resize((max(64, rgb.shape[1] * 768 // max(rgb.shape[:2])),
+                                                                    max(64, rgb.shape[0] * 768 // max(rgb.shape[:2]))), Image.LANCZOS))
+                    normal = self._deepbump_normals(small)
+                    nz = np.maximum(normal[2], 0.2)
+                    p, q = -normal[0] / nz, normal[1] / nz  # its green points up: the rows go down
+                    hh, ww = p.shape
+                    u, v = np.fft.fftfreq(ww)[None, :], np.fft.fftfreq(hh)[:, None]
+                    spread = (2 * np.pi) ** 2 * (u ** 2 + v ** 2)
+                    spread[0, 0] = 1.0
+                    depth = -((2j * np.pi * u) * np.fft.fft2(p) + (2j * np.pi * v) * np.fft.fft2(q)) / spread
+                    depth[0, 0] = 0
+                    height_map = cv2.resize(np.real(np.fft.ifft2(depth)).astype(np.float32), (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_LINEAR)
+                except Exception as error:  # noqa: BLE001 - the detection stands without it
+                    print(f"[Previs 3D] DeepBump could not read the façade's relief: {error}")
+            doubtful = np.zeros(rgb.shape[:2], np.uint8)
+
+            def sits_back(x: int, y: int, w: int, h: int) -> bool:
+                if height_map is None:
+                    return True
+                ring = max(3, int(0.25 * min(w, h)))
+                outer = height_map[max(0, y - ring):y + h + ring, max(0, x - ring):x + w + ring]
+                inner = height_map[y:y + h, x:x + w]
+                around = (outer.sum() - inner.sum()) / max(1, outer.size - inner.size)
+                spread_here = float(np.std(outer)) or 1.0
+                return (around - float(inner.mean())) / spread_here > -0.15  # not clearly standing out of the wall
+            # each window and door on its own, a little cleaned (a frame's bars joined, specks out); the face holds them all
+            colours = {"Façana": (230, 30, 60), "Finestres": (30, 120, 255), "Portes": (240, 140, 0)}
+            layers = [("Foto", np.dstack([rgb, np.full(rgb.shape[:2], 255, np.uint8)]))]
+            least = 0.0006 * rgb.shape[0] * rgb.shape[1]
+            face = found["Façana"] | found["Finestres"] | found["Portes"]
+            for name in ("Façana", "Finestres", "Portes"):
+                mask = (face if name == "Façana" else found[name] & face).astype(np.uint8)
+                mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+                count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+                clean = np.zeros_like(mask)
+                for label in range(1, count):
+                    if stats[label, cv2.CC_STAT_AREA] >= least:
+                        if name == "Façana":
+                            clean[labels == label] = 1
+                        else:  # an opening as its box: Photoshop-straight, as the user would paint it
+                            x, y, w, h = stats[label, :4]
+                            if sits_back(int(x), int(y), int(w), int(h)):
+                                clean[y:y + h, x:x + w] = 1
+                            else:
+                                doubtful[y:y + h, x:x + w] = 1
+                if name == "Portes":
+                    clean &= 1 - (layers[-1][1][..., 3] > 0).astype(np.uint8)  # a door is not a window too
+                drawn = np.zeros((*mask.shape, 4), np.uint8)
+                drawn[clean > 0] = (*colours[name], 255)
+                layers.append((name, drawn, 150))
+            if doubtful.any():
+                drawn = np.zeros((*doubtful.shape, 4), np.uint8)
+                drawn[doubtful > 0] = (200, 200, 40, 255)
+                layers.append(("Dubtoses", drawn, 150))
+            target = f"exports/{Path(kept).stem}_facana.psd"
+            (folder / "exports").mkdir(exist_ok=True)
+            psdlayers.write_psd(folder / target, layers)
+            count = cv2.connectedComponents(doubtful)[0] - 1 if doubtful.any() else 0
+            return {**self.facade_photo_read(scene_id, target), "psd": target, "facade_photo": True, "relief": height_map is not None,
+                    "doubtful": int(count)}
+
+        return self._start("facade", scene_id, "Façade marked on the photo", work)
+
     def facade_photo_apply(self, scene_id: str, side: str, openings: list[dict[str, Any]], depth: float = 0.3,
                            top_storey: list[float] | None = None, side_face: dict[str, Any] | None = None,
                            only_top: bool = False) -> dict[str, Any]:
@@ -10618,17 +10724,10 @@ class PrevisService:
 
         return self._start("weights", scene_id, "DeepBump", work)
 
-    def relief(self, scene_id: str, path: str) -> Path:
-        """A texture's normal map by DeepBump (kept next to it): the picture in grey, in tiles of 256 overlapping by half, each through
-        the network, blended with soft edges; the picture wraps round, as the texture repeats."""
+    def _deepbump_normals(self, rgb: "np.ndarray") -> "np.ndarray":
+        """DeepBump's normals of a picture (3 × height × width, unit length, z towards the viewer): in grey, in tiles of 256 overlapping
+        by half, blended with soft edges; the picture wraps round."""
         import numpy as np
-        from PIL import Image
-        source = self.store.resolve(scene_id, path)
-        if not source.is_file():
-            raise KeyError(path)
-        target = source.with_name(f"{source.stem}_deepbump.png")
-        if target.is_file() and target.stat().st_mtime >= source.stat().st_mtime:
-            return target
         model = self.deepbump_model()
         if model is None:
             raise ValueError("DeepBump is not downloaded: Models → Relief of the textures.")
@@ -10637,10 +10736,7 @@ class PrevisService:
             session = self.__dict__.get("_deepbump")
             if session is None:
                 session = self.__dict__["_deepbump"] = onnxruntime.InferenceSession(str(model), providers=["CPUExecutionProvider"])
-        with Image.open(source) as opened:
-            picture = opened.convert("RGB")
-        picture.thumbnail((512, 512))
-        grey = np.asarray(picture, dtype=np.float32).mean(axis=2) / 255.0
+        grey = np.asarray(rgb, dtype=np.float32).mean(axis=2) / 255.0
         height, width = grey.shape
         tile, step = 256, 128
         padded_h, padded_w = max(tile, -(-height // step) * step) + tile, max(tile, -(-width // step) * step) + tile
@@ -10659,6 +10755,23 @@ class PrevisService:
         normal = normal - 0.5  # DeepBump gives each direction as colours round 0.5 (its own normalize)
         normal /= np.maximum(1e-6, np.linalg.norm(normal, axis=0, keepdims=True))
         normal[2] = np.abs(normal[2])
+        return normal
+
+    def relief(self, scene_id: str, path: str) -> Path:
+        """A texture's normal map by DeepBump (kept next to it): the picture in grey, in tiles of 256 overlapping by half, each through
+        the network, blended with soft edges; the picture wraps round, as the texture repeats."""
+        import numpy as np
+        from PIL import Image
+        source = self.store.resolve(scene_id, path)
+        if not source.is_file():
+            raise KeyError(path)
+        target = source.with_name(f"{source.stem}_deepbump.png")
+        if target.is_file() and target.stat().st_mtime >= source.stat().st_mtime:
+            return target
+        with Image.open(source) as opened:
+            picture = opened.convert("RGB")
+        picture.thumbnail((512, 512))
+        normal = self._deepbump_normals(np.asarray(picture))
         Image.fromarray(np.clip((normal.transpose(1, 2, 0) * 0.5 + 0.5) * 255, 0, 255).astype(np.uint8)).save(target)
         return target
 

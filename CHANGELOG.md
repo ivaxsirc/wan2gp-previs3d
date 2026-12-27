@@ -1,5 +1,9 @@
 # Previs 3D: versions / versions
 
+## v267
+- **Façana a partir d'una foto, sense haver de pintar el PSD primer.** A «Façana a partir d'una foto» hi ha **«Encara no tens el PSD? La foto (Magic Mask la marca)»**: tries la foto de la façana i Magic Mask hi troba la casa, les finestres i les portes. Surt directament a la mateixa finestra per revisar-ho (clicant una obertura la canvies: finestra → porta → res), i també el fitxer de Photoshop amb les capes «Façana», «Finestres» i «Portes» per si ho vols corregir i tornar-lo a triar.
+- **Amb DeepBump, si el tens descarregat (v256):** llegeix el relleu de la foto i en treu una alçada; una «finestra» que no queda enfonsada a la paret, sinó que en sobresurt, no es construeix i va a una capa a part, «Dubtoses», perquè la miris. Ull: DeepBump llegeix sobretot les ombres, i una cosa plana però fosca (un cartell fosc) li pot semblar enfonsada; la detecció de debò és la de Magic Mask.
+
 ## v266
 - **Ajustar la planta amb fletxes, veient la de sota.** «Mou la planta…» ja no obre una finestra que tapa la vista: obre una barra sota el selector de plantes amb **← →** (esquerra, dreta), **↑ ↓** (endarrere, endavant), **⤒ ⤓** (amunt, avall) i **− +** (més petita, més gran), i el **pas** de cada clic (1 cm, 5 cm, 10 cm, 50 cm, 1 m). Mentre l'ajustes, les plantes de sota es veuen («Amb les de sota» s'activa sol), així la pots encaixar a ull. «Exacte…» obre els números com abans, i «Fet» tanca la barra.
 

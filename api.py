@@ -877,6 +877,15 @@ def create_app(service) -> FastAPI:
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
 
+    @app.post("/api/scenes/{scene_id}/facade-photo/propose")
+    async def facade_photo_propose(scene_id: str, photo: UploadFile = File(...)):
+        """v267: the façade's photo marked by Magic Mask (house, windows, doors) on a Photoshop file."""
+        path = _temporary(photo, PICTURES)
+        try:
+            return await run_in_threadpool(service.facade_photo_propose, scene_id, path)
+        finally:
+            path.unlink(missing_ok=True)
+
     @app.post("/api/scenes/{scene_id}/facade-photo")
     async def facade_photo(scene_id: str, drawing: UploadFile = File(...)):
         """v187: the photo of one side of the house, marked in Photoshop («Façana», «Finestres», «Portes»), read for the user to check."""

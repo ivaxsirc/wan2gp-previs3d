@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '259';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '260';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -3054,6 +3054,7 @@ function drawnWallsDialog() {
   // v183: the storey from the file's name (baixa, primera, segona, soterrani...)
   let guessedLevel = false;
   const sameNote = h('p', {class: 'note'});
+  const next = h('div', {class: 'note', hidden: true, style: 'border:1px solid #c9a227;border-radius:8px;padding:8px 10px;margin:6px 0'});
   const guessLevel = (name) => {
     const words = String(name || '').toLowerCase();
     const found = [[/soterr|sotan|basement|semis/, -1], [/baix|ground|planta.?0|\bpb\b|bajo/, 0], [/primer|first|planta.?1|\bp1\b/, 1],
@@ -3105,13 +3106,35 @@ function drawnWallsDialog() {
       // v186: the storey just built, on its own; v259: with two or more storeys, the whole house, to see them together
       state.levelFilter = new Set(state.scene.objects.filter((entry) => entry.drawn_walls !== undefined && entry.type === 'wall').map((entry) => entry.drawn_walls)).size > 1 ? 'all' : done.level;
       renderAll();
-      closeDialog();
-      if (done.terrace !== undefined) { toast(t('Terrace and pool put in: {terrace} pieces of deck, {pool} pool.', {terrace: done.terrace, pool: done.pool})); return; }
-      toast(t('Walls built: {walls} pieces, {doors} doors, {windows} windows; {width} × {depth} m.', {walls: done.walls, doors: done.doors, windows: done.windows,
-        width: String(done.width).replace('.', ','), depth: String(done.depth).replace('.', ',')}));
+      if (done.terrace !== undefined) { closeDialog(); toast(t('Terrace and pool put in: {terrace} pieces of deck, {pool} pool.', {terrace: done.terrace, pool: done.pool})); return; }
+      const summary = t('Walls built: {walls} pieces, {doors} doors, {windows} windows; {width} × {depth} m.', {walls: done.walls, doors: done.doors, windows: done.windows,
+        width: String(done.width).replace('.', ','), depth: String(done.depth).replace('.', ',')});
+      toast(summary);
+      // v260 (the user: «it does not let me add another one, and then it should go on with the furniture»): the dialog stays, to go on
+      const plan = read.plan;
+      const storey = done.level;
+      forget();
+      file.value = ''; planFile.value = '';
+      levelOf.value = String(storey + 1);
+      guessedLevel = false;
+      sameNote.textContent = '';
+      next.replaceChildren(h('strong', {}, t('«{storey}» is built.', {storey: levelName({id: storey})})), ' ', summary, h('br'),
+        t('Another storey: choose its file or its plan below (the storey is already the next one up). Or go on with this one\'s furniture.'), h('br'),
+        h('button', {class: 'primary small', type: 'button', disabled: !plan, onclick: async () => {
+          try {
+            const blob = await (await fetch(api.fileUrl(state.scene.id, plan))).blob();
+            const job = await api.furniturePlan(state.scene.id, new File([blob], `planol_planta_${storey}.png`, {type: blob.type || 'image/png'}), storey);
+            closeDialog();
+            state.jobs.push(job);
+            showBusy(job);
+            pollJobs();
+          } catch (error) { fail(error); }
+        }}, t('The furniture of «{storey}» from its plan', {storey: levelName({id: storey})})),
+        ' ', h('button', {class: 'plain small', type: 'button', onclick: () => closeDialog()}, t('Done: close')));
+      next.hidden = false;
     } catch (error) { fail(error); }
   };
-  const dialog = openDialog(h('h3', {}, t('Walls drawn on the plan')), status, houseLayersRow('walls'),
+  const dialog = openDialog(h('h3', {}, t('Walls drawn on the plan')), next, status, houseLayersRow('walls'),
     h('div', {class: 'field'}, h('label', {}, t('File')), file, clearer(file)),
     h('div', {class: 'field'}, h('label', {}, t('No layer yet? The plan')), planFile, clearer(planFile)),
     proposal,

@@ -1,5 +1,9 @@
 # Previs 3D: versions / versions
 
+## v260
+- **Parets dibuixades: després de fer una planta, continues.** La finestra ja no es tanca quan construeixes les parets. A dalt et diu que la planta està feta i et dona dos camins: **una altra planta** (tries el seu fitxer o el seu plànol, i la planta ja és la següent de dalt) o **«Els mobles de … a partir del plànol»**, que agafa el mateix plànol i proposa els mobles (el detector de mobles i Deepy) en aquella planta. Quan acaba, s'obre «Mobles del plànol» per revisar-los i posar-los.
+- Els mobles van al lloc de les parets de la seva planta també quan la planta s'ha posat sobre una altra (v259).
+
 ## v259
 - **Parets dibuixades: una planta i després l'altra, i totes dues juntes.** Quan obres el PSD d'una altra planta, si el nom del fitxer no diu quina és, Previs ja no proposa la mateixa planta que acabes de fer (la substituïa), sinó la següent de dalt. Si tries una planta que ja té parets, t'avisa abans de substituir-les. Si el plànol és de la mateixa mida que el d'una planta ja feta (els plànols d'una casa), agafa la seva escala i el seu lloc: la planta nova va just a sobre, i si és més petita o reculada queda on la posa el dibuix (abans es centrava sobre la de sota). En acabar, si n'hi ha dues o més, es veu tota la casa.
 

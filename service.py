@@ -8261,7 +8261,8 @@ class PrevisService:
         record = self._storey_record(scene_id, level)
         scale = float(record.get("metres_per_pixel") or 0)
         x0, z0, x1, z1 = (record.get("read") or {}).get("extent") or [0, 0, 0, 0]
-        made = furnitureplan.furniture_objects([piece for piece in pieces if piece.get("keep", True)], scale, ((x0 + x1) / 2, (z0 + z1) / 2),
+        centre = tuple(record["centre"]) if record.get("centre") else ((x0 + x1) / 2, (z0 + z1) / 2)  # v260: where its walls were put (v259)
+        made = furnitureplan.furniture_objects([piece for piece in pieces if piece.get("keep", True)], scale, centre,
                                                float(record.get("height") or 2.6))  # v206: what hangs from the ceiling
         ox, oz = (float(v) for v in (record.get("offset") or [0.0, 0.0]))  # v196: the storey moved to fit its photo
         scene = self.store.get(scene_id)

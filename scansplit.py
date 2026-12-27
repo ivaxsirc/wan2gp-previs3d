@@ -181,16 +181,17 @@ def split_scan(glb: Path, camera: dict[str, Any], photo: np.ndarray, marks_of: A
         if len(chosen) < least_faces:
             continue
         taken[chosen] = True
-        pieces.append((name, chosen))
+        pieces.append((name, chosen, value))
     rest = np.flatnonzero(~taken)
     out = []
-    for number, (name, chosen) in enumerate([(None, rest)] + pieces):
+    for number, (name, chosen, value) in enumerate([(None, rest, 0)] + pieces):
         if not len(chosen):
             continue
         target = Path(folder) / f"{stem}_{'rest' if name is None else f'part{number:02d}'}.glb"
         _write_part(target, positions, uvs, faces[chosen], image, mime)
         points = positions[np.unique(faces[chosen])]
-        out.append({"name": name, "file": target, "faces": int(len(chosen)), "low": points.min(axis=0).tolist(), "high": points.max(axis=0).tolist()})
+        out.append({"name": name, "file": target, "faces": int(len(chosen)), "low": points.min(axis=0).tolist(), "high": points.max(axis=0).tolist(),
+                    "mark": int(value)})
     return out
 
 

@@ -10,6 +10,7 @@ import inspect
 import json
 import os
 import math
+import random
 import re
 import shutil
 import subprocess
@@ -6117,10 +6118,11 @@ class PrevisService:
         kept = f"plates/furniture_{uuid.uuid4().hex[:6]}.png"
         (folder / "plates").mkdir(parents=True, exist_ok=True)
         picture.save(folder / kept)
-        extra = [word.strip() for word in re.split(r"[,;\n]+", words or "") if word.strip()][:12]
+        written = words
         centre = [float(value) for value in (at or [0.0, 0.0])[:2]]
 
         def work(job: Job):
+            extra = self._sam_words(job, written)  # v283: in English for SAM 3
             rgb = np.asarray(picture)
             job.update(text="Finding each piece of furniture in the photo (Magic Mask: the first time it downloads it)", progress=0.03)
             try:
@@ -6247,6 +6249,28 @@ class PrevisService:
         big = max(float(size.get("w") or 0), float(size.get("h") or 0), float(size.get("d") or 0)) >= 6.0
         return big or bool(self.BUILDING_WORDS.search(f"{item.get('name') or ''} {item.get('prompt') or ''}"))
 
+    def _grog_generate(self, job: Job, settings: dict[str, Any], low: float, high: float) -> list[Path]:
+        """v282: Grog3D, tried again when it «found no surface in this scene» (its first flow saw nothing solid in the scene cube: the
+        outdoor filters can leave a cut-out piece of a photo too few points, and the seed counts too): once keeping every point (indoor),
+        then once more with another seed."""
+        tries = [dict(settings)]
+        custom = dict(settings.get("custom_settings") or {})
+        if custom.get("scene") == "outdoor":
+            tries.append({**settings, "custom_settings": {**custom, "scene": "indoor"}})
+        tries.append({**tries[-1], "seed": random.randint(0, 999_999_999)})
+        for number, attempt in enumerate(tries):
+            try:
+                return self._generate(job, attempt, low, high)
+            except RuntimeError as error:
+                if "found no surface" not in str(error):
+                    raise
+                if number == len(tries) - 1:
+                    raise RuntimeError("Grog3D saw nothing solid in this picture, even after trying again: mark a larger piece of the photo "
+                                       "around it, with some of the ground it stands on, or try another photo.") from error
+                print(f"[Previs 3D] Grog3D found no surface; trying again ({'keeping every point' if number == 0 and len(tries) == 3 else 'another seed'})")
+                job.update(text="Grog3D saw nothing solid: trying again", progress=low)
+        return []
+
     def _shape_as_place(self, job: Job, scene_id: str, item: dict[str, Any], crop: Path, low: float, high: float) -> str:
         """The marked piece of the photo as a scanned place (Grog3D, one view, outdoors), stood on the ground and turned so that the photo
         looks at its front (+Z), as the object models give it. The ground and the crumbs around it are trimmed when it is shown."""
@@ -6256,7 +6280,7 @@ class PrevisService:
                     "num_inference_steps": 12, "guidance_scale": 7.5,
                     "custom_settings": {"max_frames": 8, "scene": "outdoor", "gravity": 1, "texture_size": 4096}}
         job.update(text=f"Shaping {item['name']} like a scanned place (Grog3D)", progress=low)
-        files = self._generate(job, settings, low, high - 0.05)
+        files = self._grog_generate(job, settings, low, high - 0.05)
         glb = next((path for path in files if path.suffix.lower() == ".glb"), None)
         if glb is None:
             raise RuntimeError(f"Grog3D gave no mesh (files: {', '.join(path.name for path in files) or 'none'}).")
@@ -6705,7 +6729,8 @@ class PrevisService:
 
     # v281: the things Magic Mask looks for in a scan's first photo, outdoors first (in English for it, with their names in the set)
     SPLIT_WORDS = {"sun lounger": "Gandula", "outdoor chair": "Cadira", "swimming pool": "Piscina", "tree": "Arbre", "bush": "Arbust",
-                   "potted plant": "Planta", "bicycle": "Bicicleta", "parasol": "Para-sol", "car": "Cotxe", "towel": "Tovallola"}
+                   "potted plant": "Planta", "bicycle": "Bicicleta", "parasol": "Para-sol", "car": "Cotxe", "towel": "Tovallola",
+                   "painting": "Quadre", "pendant lamp": "Llum penjant"}
 
     def split_scan(self, scene_id: str, object_id: str, words: str = "") -> dict[str, Any]:
         """v281 (the user: «Review object by object finds only one: if you found them I could give each one its photo»): a Grog3D
@@ -6739,7 +6764,7 @@ class PrevisService:
                 from shared.utils.download import process_files_def_if_needed
             except ImportError as error:
                 raise RuntimeError("This needs WanGP's Magic Mask: update WanGP (version 24 or later).") from error
-            asked = [self._english(job, word.strip()) for word in re.split(r"[,;\n]+", words or "") if word.strip()][:12]
+            asked = self._sam_words(job, words)
             extra = asked + [word for word in self.SPLIT_WORDS if word not in asked]
 
             def marks_of(rgb: np.ndarray):
@@ -6764,7 +6789,10 @@ class PrevisService:
                     marks[np.all(image == np.array(piece["color"], np.uint8), axis=-1)] = number
                     names[number] = self.SPLIT_WORDS.get(piece["keyword"], piece["name"])
                 print(f"[Previs 3D] Split the scan: found {', '.join(names.values()) or 'nothing'}")
+                seen.update(marks=marks, photo=small)  # v284: each thing's own piece of the photo, kept as its real look
                 return marks, names
+
+            seen: dict[str, Any] = {}
 
             job.update(text="Finding the things in the scan's first photo (Magic Mask)", progress=0.03)
             parts_folder = folder / "scans"
@@ -6791,7 +6819,61 @@ class PrevisService:
                                 "scan_whole": item["src"], **place})
             saved = self.store.patch_objects(scene_id, changes, remove=[object_id], author="split")
             made = [entry["id"] for entry in saved["objects"][-len(changes):]]
-            return {"objects": made, "names": [change["name"] for change in changes], "scene": saved}
+            # v284 (the user: «I want it to keep to the real reference pictures»): each thing keeps its own piece of the real photo
+            # (only it, on light grey) as its picture alone: the realistic passes then say «the sofa there is exactly the one in picture N»
+            from PIL import Image
+            # v286 (the user: «I already had each object's picture alone; if I scan again, where are they?»): a piece takes the picture
+            # alone of an object the set already had at its place (the same kind first), drawn or uploaded by the user, before its crop
+            reused = []
+            given: set[str] = set()
+            olds = [entry for entry in scene["objects"] if entry["id"] != object_id and entry.get("position")]
+            for part, change, made_id in zip(parts, changes, made):
+                if part["name"] is None:
+                    continue
+                spot = np.array(change["position"], dtype=float)
+                size = change.get("size") or {}
+                reach = max(0.6, 0.6 * float(np.hypot(float(size.get("w") or 0), float(size.get("d") or 0))))
+                kind = str(part["name"]).split()[0].lower()
+                best = None
+                for old in olds:
+                    if old["id"] in given:
+                        continue
+                    apart = float(np.hypot(*(np.array(old["position"], dtype=float)[[0, 2]] - spot[[0, 2]])))
+                    if apart > reach:
+                        continue
+                    alone = self._alone_of(scene_id, old["id"])
+                    if alone is None:
+                        continue
+                    same = kind in str(old.get("name") or "").lower() or kind in str(old.get("prompt") or "").lower()
+                    rank = (0 if same else 1, apart)
+                    if best is None or rank < best[0]:
+                        best = (rank, old, alone)
+                if best is not None:
+                    _, old, alone = best
+                    given.add(old["id"])
+                    self._set_alone(scene_id, made_id, alone)
+                    part["reused"] = True
+                    reused.append(f"{change['name']} ← {old.get('name') or old['id']}")
+            if reused:
+                print(f"[Previs 3D] Split the scan: pictures alone kept from the set's objects: {'; '.join(reused)}")
+            for part, made_id in zip(parts, made):
+                if part.get("reused") or not part.get("mark") or "marks" not in seen:
+                    continue
+                inside = seen["marks"] == part["mark"]
+                ys, xs = np.nonzero(inside)
+                if len(xs) < 64:
+                    continue
+                pad_x, pad_y = max(4, int(np.ptp(xs) * 0.06)), max(4, int(np.ptp(ys) * 0.06))
+                top, bottom = max(0, ys.min() - pad_y), min(inside.shape[0], ys.max() + pad_y + 1)
+                left, right = max(0, xs.min() - pad_x), min(inside.shape[1], xs.max() + pad_x + 1)
+                piece = np.where(inside[..., None], seen["photo"], np.uint8(200))[top:bottom, left:right]
+                picture = folder / "looks" / f"split_{uuid.uuid4().hex[:8]}.png"
+                picture.parent.mkdir(parents=True, exist_ok=True)
+                Image.fromarray(piece).save(picture)
+                self._set_alone(scene_id, made_id, picture)
+                picture.unlink(missing_ok=True)
+            saved = self.store.get(scene_id)
+            return {"objects": made, "names": [change["name"] for change in changes], "scene": saved, "reused": reused}
 
         return self._start("split", scene_id, f"Split: {item.get('name') or 'scan'}", work)
 
@@ -6866,7 +6948,7 @@ class PrevisService:
                              "custom_settings": {"max_frames": max(1, min(frames, 16 - len(pictures))),
                                                  "scene": "outdoor" if options.get("scene") == "outdoor" else "indoor", "gravity": 1,
                                                  "texture_size": 4096 if detail else 2048}})
-            files = self._generate(job, settings, 0.0, 0.88)
+            files = self._grog_generate(job, settings, 0.0, 0.88)
             glb = next((path for path in files if path.suffix.lower() == ".glb"), None)
             if glb is None:
                 raise RuntimeError(f"Grog3D gave no mesh (files: {', '.join(path.name for path in files) or 'none'}).")
@@ -6916,6 +6998,21 @@ class PrevisService:
 
     ENGLISH_WORDS = re.compile(r"\b(the|and|is|are|on|in|of|no|not|with|lamp|lights?|night|remove|wood|wardrobe|it|its|to|from|dark|warm)\b", re.I)
     OTHER_WORDS = re.compile(r"[àèéíïòóúüçñ·¿¡]|\b(el|la|els|les|del|amb|que|treu|llum|llums|fusta|armari|nit|és|es|una|un|sense|no hi|los|las|con|quita|madera)\b", re.I)
+
+    def _sam_words(self, job: Job | None, text: str) -> list[str]:
+        """v283 (the user: «with SAM 3 I have to write the name in English: could I write it in Catalan and it understand it in English?»):
+        each name written (comma separated) in English for SAM 3: the usual things of a set from samwords' dictionary, anything else
+        through Deepy (`_english`)."""
+        from .samwords import from_dictionary, split_words
+        out = []
+        for word in split_words(text):
+            english = from_dictionary(word) or self._english(job, word) or word
+            english = english.strip().strip(".").lower()
+            if english != word.lower():
+                print(f"[Previs 3D] SAM 3 word: «{word}» → «{english}»")
+            if english and english not in out:
+                out.append(english)
+        return out
 
     def _english(self, job: Job | None, text: str) -> str:
         """v102 (the user: Deepy understands Catalan and can put it in English): a few words written in any language, in English for
@@ -12029,13 +12126,14 @@ class PrevisService:
         folder = self.store.folder(scene_id)
         if ".." in picture or not (folder / picture).is_file():
             raise ValueError("That photo is not in this scene.")
-        words = str(text or "").strip()[:120]
-        if not words:
-            raise ValueError("Write the name of the thing to find, in English (for example: bed).")
+        written = str(text or "").strip()[:120]
+        if not written:
+            raise ValueError("Write the name of the thing to find (for example: bed, or llit).")
 
         def work(job: Job) -> dict[str, Any]:
             import numpy as np
             from PIL import Image
+            words = ", ".join(self._sam_words(job, written)) or written  # v283: in English for SAM 3, whatever language it was written in
             job.update(text=f"Finding “{words}” with SAM 3 (the first time it downloads it)", progress=0.1)
             try:
                 from shared.magic_mask import generate_image_mask
@@ -12061,9 +12159,9 @@ class PrevisService:
             target = folder / "looks" / f"find_{uuid.uuid4().hex[:8]}.png"
             Image.fromarray(pixels).save(target)
             print(f"[Previs 3D] SAM 3 found {len(found)} × “{words}” in {picture}")
-            return {"picture": picture, "text": words, "finds": target.relative_to(folder).as_posix(), "found": found}
+            return {"picture": picture, "text": words, "written": written, "finds": target.relative_to(folder).as_posix(), "found": found}
 
-        return self._start("look", scene_id, f"SAM 3: {words}", work)
+        return self._start("look", scene_id, f"SAM 3: {written}", work)
 
     def _read_photos_record(self, path: Path) -> dict[str, Any]:
         """A room's record, or an object's own photos record (v248): empty if there is none yet; a room that cannot be read refuses."""
@@ -13361,6 +13459,30 @@ class PrevisService:
         kept = self.store.keep_file(scene_id, picture, "plates", f"style_{Path(filename or picture.name).stem}{picture.suffix}")
         return {"photo": kept}
 
+    def _frame_things(self, scene_id: str, frame: dict[str, Any], frame_id: str, limit: int) -> list[tuple[Path, str]]:
+        """v284: the things this capture shows that have a picture alone (their own piece of a real photo, or one drawn or uploaded in
+        the review), the biggest first: [(picture, "the sofa in the middle")], at most `limit`."""
+        if limit <= 0 or not frame.get("ids") or not frame.get("ids_legend"):
+            return []
+        import numpy as np
+        by_id = {item.get("id"): item for item in (frame.get("snapshot") or {}).get("objects") or []}
+        labels = object_labels(self.store.resolve(scene_id, frame["ids"]), frame["ids_legend"], (320, 180))
+        found = []
+        for index, entry in enumerate(frame["ids_legend"]):
+            item = by_id.get(entry["id"])
+            share = float((labels == index).mean())
+            if item is None or object_kind(item) != "thing" or share < OBJECT_MIN_SHARE:
+                continue
+            alone = self._alone_of(scene_id, item["id"]) or look_crop(self.store.folder(scene_id), self._look_of(scene_id, item),
+                                                                      self.store.folder(scene_id) / "frames" / f"{frame_id}_look_{object_key(item['id'])}.jpg")
+            if alone is None:
+                continue
+            ys, xs = np.nonzero(labels == index)
+            spot = where_in_frame([xs.min() / labels.shape[1], ys.min() / labels.shape[0], xs.max() / labels.shape[1], ys.max() / labels.shape[0]])
+            found.append((share, alone, f"the {object_words(item).replace('the ', '', 1)} {spot}"))
+        found.sort(key=lambda entry: -entry[0])
+        return [(alone, words) for _, alone, words in found[:limit]]
+
     def polish(self, scene_id: str, frame_id: str, version: int = -1, change: float = POLISH_CHANGE, model: str = "", room: str = "",
                style: str = "", snapback: bool = False, simple: bool = True, mood: str = "", fix: str = "",
                lora_scale: float = 1.0, finish: bool = False, creativity: int = 3, style_use: str = "look") -> dict[str, Any]:
@@ -13410,7 +13532,7 @@ class PrevisService:
                 from PIL import Image
                 with Image.open(style_path) as image:
                     look = image.convert("RGB")
-                look.thumbnail((1024, 1024))
+                look.thumbnail((1536, 1536) if style_use == "content" else (1024, 1024))  # v284: its details are what is copied
                 styled = source.with_name(f"{frame_id}_style_{uuid.uuid4().hex[:6]}.png")
                 look.save(styled)
                 refs.append(str(styled))
@@ -13426,6 +13548,20 @@ class PrevisService:
                     text += (" <image2> is a style reference only: take from it only its photographic look, the quality and colour of its light, "
                              "its colour grading and contrast, its grain and how real its materials look. Never take its content, its things, its "
                              "walls or its framing: what is in the picture and where it is come only from <image1>.")
+            # v284 (the user: «the painting is not the one in the real photo, nor the sofa: I want it to keep to the real reference
+            # pictures»): the things in the picture that have their own piece of a real photo (a split scan's things, or the review's),
+            # each as its own reference: seen up close, the model copies them far better than from the whole photo
+            if not ideogram and (style_use == "content" or style_path is None):
+                frame_now = next(item for item in self.store.frames(scene_id) if item["id"] == frame_id)
+                things = self._frame_things(scene_id, frame_now, frame_id, 3 if plain else 6)
+                lines = []
+                for alone, words in things:
+                    refs.append(str(alone))
+                    lines.append(f"{words[0].upper()}{words[1:]} is exactly the one in <image{len(refs) + 1}>: the same shape, material, colour, "
+                                 f"pattern and details, at the place, size and angle it has in <image1>.")
+                if lines:
+                    text += " " + " ".join(lines)
+                    print(f"[Previs 3D] More real: {len(things)} things with their own real picture: {', '.join(words for _, words in things)}")
             if ideogram:
                 # Ideogram 4.6 has no strength: an edit of image 1 in its own caption, a change of style only, everything kept; the style
                 # photo, if any, is image 2. Snapback copies back the pixels it left alone.

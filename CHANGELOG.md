@@ -1,5 +1,21 @@
 # Previs 3D: versions / versions
 
+## v286
+- **En separar un escaneig, es reaprofiten les imatges soles que ja tenies.** Cada peça nova busca entre els objectes de l'escena un que tingui imatge sola (dibuixada o pujada a la revisió) i que sigui al seu lloc (dins de 0,6 m o de la seva mida), primer els del mateix tipus pel nom («Cadira 1» → «Cadira de fusta»). Si en troba un, la peça es queda amb aquella imatge en lloc del retall automàtic de la foto; cada objecte antic es fa servir una sola vegada. L'avís en acabar diu quines s'han reaprofitat. Els objectes antics no s'esborren.
+
+## v285
+- **Diverses troballes de SAM 3, cadascuna al seu objecte.** A la revisió («Revisa objecte per objecte» → marcar a les fotos → «Per nom (SAM 3)»), quan SAM 3 en troba dues o més (tres taules de colors diferents), surt una fila per a cadascuna, ordenades d'esquerra a dreta: el seu color, on és («a l'esquerra», «al mig», «a la dreta») i un desplegable amb els objectes (primer els del mateix tipus). «Assigna-les totes» marca cada objecte amb la seva troballa d'un sol cop. Per defecte, la troballa triada va a l'objecte que estàs marcant i les altres als següents de la llista; no deixa posar-ne dues al mateix objecte.
+
+## v284
+- **Cada cosa amb la seva foto real.** «Separa'l en objectes» desa per a cada peça el seu tros de la foto real (només ella, sobre gris clar) com a «foto sola», la mateixa que dona la revisió. Ara també busca quadres i llums penjants.
+- **«Fes-la més realista» amb les fotos de cada cosa.** En mode «Com és de veritat» (o sense foto d'estil), les coses que surten a la imatge i tenen la seva foto real (les peces d'un escaneig separat, o les que has marcat o pujat a la revisió) hi van com a referències pròpies, cadascuna amb «el sofà del mig és exactament el de la imatge N: la mateixa forma, material, color, dibuix i detalls, al lloc i mida que té a la imatge 1». Vistes de prop, el model les copia molt millor que de la foto sencera. Fins a 3 amb el Qwen Image Edit 2511 i fins a 6 amb el Qwen 2.1. La foto sencera de referència va ara a 1536 px en aquest mode (abans 1024).
+
+## v283
+- **SAM 3 en català.** SAM 3 (Magic Mask) només entén l'anglès; ara el que hi escriguis es passa a l'anglès abans: les coses habituals d'un plató (cadira, taula, tauleta de nit, làmpades, gandula, piscina, persiana… i en castellà) amb un diccionari propi, a l'instant i sempre igual, amb plurals i articles («les cadires»); la resta, amb Deepy. Val per a «Per nom (SAM 3)» de la revisió (diu quina paraula ha buscat SAM 3), «Busca també» dels mobles d'una foto i de «Separa'l en objectes».
+
+## v282
+- **«Com un lloc escanejat» ja no s'atura amb «Grog3D found no surface in this scene».** Vol dir que la primera fase de Grog3D no hi ha vist res sòlid: amb un tros retallat d'una foto, els filtres d'exterior (cel, punts llunyans i solts) el poden deixar amb massa pocs punts, i la llavor també hi compta. Ara ho torna a provar sol: primer guardant tots els punts (mode interior) i després amb una altra llavor. Si cap no va, l'avís diu què fer: marcar un tros més gran de la foto, amb una mica del terra. També val per a «Escaneja un lloc» amb Grog3D.
+
 ## v281
 - **Separa un escaneig de Grog3D en objectes.** A l'inspector de l'escaneig, «Separa'l en objectes»: Magic Mask busca a la primera foto les cadires, gandules, la taula, el sofà, les plantes, els arbres, la piscina, la bicicleta… (i el que hi afegeixis a «Busca també»), i la càmera d'aquella foto diu sobre quines cares de la malla cau cada marca. Les cares que la foto no veu (el darrere d'una cadira) s'uneixen a la cosa que toquen, només dins del seu espai; una cara molt més a prop o més lluny que la cosa (la paret de darrere que surt per la vora de la màscara) no en forma part. Cada cosa passa a ser un objecte propi, amb la mateixa textura, al lloc on era (també si havies mogut, girat o escalat l'escaneig); la resta (la casa, el terra) es queda amb el nom de l'escaneig. Després «Revisa objecte per objecte» els troba un per un, i a cadascun li pots posar la seva foto.
 - Els escanejos de Grog3D guarden ara les càmeres col·locades com la malla, les fotos i els límits. Els d'abans d'aquesta versió s'han de tornar a fer per poder-los separar.

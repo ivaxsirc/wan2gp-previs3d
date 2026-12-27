@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '281';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '286';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -1384,7 +1384,8 @@ function renderScanMeshFields(panel, item) {
       const done = await waitForJob(job.id);
       if (done.status !== 'done') throw new Error(done.error || t('The scan could not be split.'));
       adoptServerScene(done.result.scene);
-      toast(t('Split into {count}: {names}', {count: done.result.names.length, names: done.result.names.join(', ')}));
+      toast(t('Split into {count}: {names}', {count: done.result.names.length, names: done.result.names.join(', ')})
+        + (done.result.reused?.length ? ' ' + t('Pictures alone kept from the objects you already had: {list}', {list: done.result.reused.join('; ')}) : ''));
     } catch (error) { splitNote.textContent = ''; fail(error); }
     splitButton.disabled = false;
   }}, t('Split it into objects'));
@@ -2218,7 +2219,7 @@ function furniturePhotoDialog() {
   openDialog(h('h3', {}, t('Furniture from a photo')),
     h('p', {class: 'note'}, t('One photo of a room: each piece of furniture becomes an object of its own, with its shape and colours, where it stands and turned as in the photo, in metres (from what such things usually measure). Move, turn or remove each one as you like.')),
     photo.input, photo.preview,
-    fieldRow(t('Also look for'), words, t('Things it may not look for by itself, in English, separated by commas. It already looks for sofas, chairs, tables, beds, wardrobes, shelves, lamps, plants…')),
+    fieldRow(t('Also look for'), words, t('Things it may not look for by itself, in Catalan or English, separated by commas. It already looks for sofas, chairs, tables, beds, wardrobes, shelves, lamps, plants…')),
     h('label', {class: 'check'}, camera, t('Add the photo\u2019s camera too, with the photo over its view')),
     h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', onclick: go}, t('Make the furniture'))));
 }
@@ -6226,7 +6227,7 @@ function colourName(hex) {
 // where it is seen best, then a box around it, its outline drawn freehand, or its name for SAM 3 (WanGP's Magic Mask), which outlines
 // every one it finds: click the one you mean. onUse(photo, choice) gets {box} in thousandths, {points} as shares, or {found, color};
 // it may throw: the error is shown and the picker stays open.
-function photoPicker({name, hint = '', objectId, photos, hidden = [], spot, overlay = false, title = '', onUse, onCancel}) {
+function photoPicker({name, hint = '', objectId, photos, hidden = [], spot, overlay = false, title = '', onUse, onCancel, others = [], onUseMany = null}) {
   photos = [...photos];
   hidden = [...hidden];
   let photo = spot?.picture && photos.includes(spot.picture) ? spot.picture : photos[0] || null;
@@ -6289,7 +6290,7 @@ function photoPicker({name, hint = '', objectId, photos, hidden = [], spot, over
   });
   const thumbnailOf = (path) => {
     const thumbnail = h('img', {src: api.fileUrl(state.scene.id, path), alt: '', 'data-photo': path});
-    thumbnail.addEventListener('click', () => { photo = path; choice = fromSpot(path); finds = null; findNote.textContent = ''; show(); });
+    thumbnail.addEventListener('click', () => { photo = path; choice = fromSpot(path); finds = null; findNote.textContent = ''; showAssign(); show(); });
     // v57: a photo that shows things that are not so is put aside: no longer offered, nor used for close-ups (it can come back)
     const aside = h('button', {class: 'thumb-aside', type: 'button', title: t('This photo shows things that are not so: put it aside')}, '×');
     aside.addEventListener('click', async (event) => {
@@ -6348,7 +6349,7 @@ function photoPicker({name, hint = '', objectId, photos, hidden = [], spot, over
   };
 
   // Tools: a box, freehand outline, by name (SAM 3)
-  const findText = h('input', {type: 'text', value: hint, placeholder: t('In English, e.g. bed, wardrobe, lamp'), title: t('SAM 3 understands names in English')});
+  const findText = h('input', {type: 'text', value: hint, placeholder: t('In Catalan or English, e.g. bed, wardrobe, lamp'), title: t('SAM 3 understands names in English: what you write is put into English for it')});
   const findButton = h('button', {class: 'plain', type: 'button'}, t('Find'));
   const findNote = h('span', {class: 'muted'});
   const findRow = h('div', {class: 'review-find', hidden: true}, findText, findButton, findNote);
@@ -6383,6 +6384,8 @@ function photoPicker({name, hint = '', objectId, photos, hidden = [], spot, over
       finds = {...result, pixels: await loadFinds(result.finds)};
       choice = result.found.length ? {found: result.finds, color: result.found[0].color, box: result.found[0].box.map((value) => value / 1000)} : null;
       findNote.textContent = !result.found.length ? t('Nothing found: try another word, or draw it') : result.found.length === 1 ? t('Found one') : t('Found {count}: click the one you mean', {count: result.found.length});
+      if (result.written && result.text && result.text.toLowerCase() !== result.written.toLowerCase()) findNote.textContent += ` (${t('SAM 3 looked for «{word}»', {word: result.text})})`;
+      showAssign();
       paint();
     } catch (error) { findNote.textContent = ''; fail(error); }
     findButton.disabled = false;
@@ -6440,6 +6443,49 @@ function photoPicker({name, hint = '', objectId, photos, hidden = [], spot, over
   });
   marks.addEventListener('pointerup', () => { from = null; });
 
+  // v285 (the user: «SAM 3 finds 3 tables in different colours: how could I give all three at once, each to its own?»): with two
+  // finds or more, one row each (its colour and where it is) and which object it is; «Give them all» marks each object with its own
+  const assignBox = h('div', {class: 'review-assign', hidden: true});
+  const showAssign = () => {
+    assignBox.replaceChildren();
+    const found = finds?.found || [];
+    if (!onUseMany || found.length < 2) { assignBox.hidden = true; return; }
+    const people = [{id: objectId, name}, ...others.filter((entry) => entry.id !== objectId)];
+    const sideOf = (box) => { const middle = (box[0] + box[2]) / 2000; return middle < 0.36 ? t('on the left') : middle > 0.64 ? t('on the right') : t('in the middle'); };
+    const ordered = [...found].sort((a, b) => (a.box[0] + a.box[2]) - (b.box[0] + b.box[2]));
+    const selects = ordered.map((entry, index) => {
+      const select = h('select', {}, h('option', {value: ''}, t('— none —')),
+        ...people.map((person) => h('option', {value: person.id}, person.name)));
+      // a guess: the one marked now for this object, the others in the list's order
+      const mine = choice?.color && choice.color.every((value, k) => Math.abs(value - entry.color[k]) <= 8);
+      select.value = mine ? objectId : '';
+      select.dataset.index = String(index);
+      return select;
+    });
+    const used = new Set(selects.map((select) => select.value).filter(Boolean));
+    let next = 0;
+    selects.forEach((select) => {
+      if (select.value) return;
+      while (next < people.length && used.has(people[next].id)) next += 1;
+      if (next < people.length) { select.value = people[next].id; used.add(people[next].id); }
+    });
+    const give = h('button', {class: 'primary', type: 'button'}, t('Give them all'));
+    give.addEventListener('click', async () => {
+      const chosen = selects.map((select, index) => ({objectId: select.value, payload: {found: finds.finds, color: ordered[index].color}})).filter((entry) => entry.objectId);
+      const ids = chosen.map((entry) => entry.objectId);
+      if (!chosen.length) { toast(t('Choose which object each find is.')); return; }
+      if (new Set(ids).size !== ids.length) { toast(t('Two finds are given to the same object: choose a different one for each.')); return; }
+      give.disabled = true;
+      try { await onUseMany(photo, chosen); } catch (error) { fail(error); }
+      give.disabled = false;
+    });
+    assignBox.append(h('p', {class: 'note'}, t('SAM 3 found {count}: say which object each one is, and give them all at once.', {count: found.length})),
+      ...ordered.map((entry, index) => h('div', {class: 'actions', style: 'align-items:center;margin:2px 0'},
+        h('span', {style: `display:inline-block;width:18px;height:18px;border-radius:4px;background:rgb(${entry.color.join(',')});border:1px solid #0006`}),
+        h('span', {class: 'muted', style: 'min-width:150px'}, t('Find {number}, {side}', {number: index + 1, side: sideOf(entry.box)})), selects[index])),
+      h('div', {class: 'actions'}, give));
+    assignBox.hidden = false;
+  };
   const use = h('button', {class: 'primary', type: 'button'}, t('Use this'));
   use.addEventListener('click', async () => {
     let payload = null;
@@ -6455,7 +6501,7 @@ function photoPicker({name, hint = '', objectId, photos, hidden = [], spot, over
     h('h4', {}, title || t('Where is {name}? Choose the photo where it is seen best (or upload one of yours) and mark the whole of it: a box, its outline in lines or freehand, or by name.', {name})),
     strip, hiddenRow,
     h('div', {class: 'review-tools'}, h('span', {class: 'muted'}, t('Mark it:')), ...toolButtons),
-    findRow,
+    findRow, assignBox,
     h('div', {class: 'review-picture'}, image, marks),
     h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: onCancel}, t('Cancel')), use));
   setTool('box');
@@ -6788,7 +6834,12 @@ async function reviewDialog(frame, version) {
   };
   // Where a thing is in the room's photos, marked by hand (photoPicker), shown over the review
   const pickInPhotos = (entry, choice) => {
-    const panel = photoPicker({name: entry.name, hint: entry.words.replace(/^the /, '').replace(/\s*\(.*\)$/, ''), objectId: entry.id, photos: data.photos || [], spot: entry.spot, overlay: true,
+    const base = entry.words.replace(/^the /, '').replace(/\s*\(.*\)$/, '');
+    const alike = (other) => String(other.words || '').replace(/^the /, '').replace(/\s*\(.*\)$/, '') === base;
+    const panel = photoPicker({name: entry.name, hint: base, objectId: entry.id, photos: data.photos || [], spot: entry.spot, overlay: true,
+      // v285: the review's other objects, the same kind first, to give several finds at once
+      others: [...data.objects.filter((other) => other.id !== entry.id && alike(other)), ...data.objects.filter((other) => other.id !== entry.id && !alike(other))]
+        .map((other) => ({id: other.id, name: other.name})),
       onCancel: () => panel.remove(),
       onUse: async (photo, picked) => {
         const result = await serverChange(() => api.setLook(state.scene.id, entry.id, photo, picked));
@@ -6799,6 +6850,22 @@ async function reviewDialog(frame, version) {
         panel.remove();
         renderRows();
         toast(t('Marked. Now “Draw it alone” makes its picture from there.'));
+      },
+      onUseMany: async (photo, chosen) => {
+        for (const {objectId: id, payload} of chosen) {
+          const result = await serverChange(() => api.setLook(state.scene.id, id, photo, payload));
+          const other = data.objects.find((item) => item.id === id);
+          if (other) {
+            other.look = result.look;
+            other.spot = result.spot;
+            other.alone = null;
+            const otherChoice = choices.get(id);
+            if (otherChoice) otherChoice.ref = 'crop';
+          }
+        }
+        panel.remove();
+        renderRows();
+        toast(t('{count} objects marked, each with its own find. Now “Draw it alone” makes each one\'s picture.', {count: chosen.length}));
       }});
     dialog.append(panel);
   };

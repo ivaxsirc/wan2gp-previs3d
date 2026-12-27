@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '268';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '270';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));

@@ -1,5 +1,12 @@
 # Previs 3D: versions / versions
 
+## v270
+- **La teva idea: la façana passada a dibuix, amb cada cosa d'un color.** Un cop redreçada, **Qwen Image (Turbo)** redibuixa la façana com un **alçat d'arquitecte**, pla i amb colors purs: tots els vidres (finestres, portes de vidre, finestrals) en **blau**, les portes en **taronja**, les parets en blanc i la fusta en gris. Llavors Previs no ha d'endevinar res: cada taca blava és una obertura de vidre i cada taca taronja una porta, llegides píxel a píxel. Si el dibuix no dona cap obertura, ho llegeix Deepy (v269), i si tampoc, Magic Mask. El dibuix es guarda a «exports» (…_facana_alcat.png) al costat de la façana redreçada, per veure què ha entès.
+
+## v269
+- **Les finestres i portes de la façana, llegides per Deepy.** Magic Mask es descuidava el gran finestral de baix i prenia un tros de la vora de dalt per una finestra. Ara, un cop trobada la façana (amb MoGe-2), Previs la **redreça** (com un plànol de façana, a la seva proporció en metres) i la ensenya a **Deepy**, que diu on és cada finestra, cada porta i cada paret de vidre (sense comptar els llistons de fusta, ni el que es veu a través del vidre). Aquestes obertures, tornades a la foto, substitueixen les de Magic Mask. Si Deepy no hi és o no en diu res, es queden les de Magic Mask. La façana redreçada es guarda a «exports» per si la vols mirar.
+- Un forat enfonsat gran (una paret de vidre sota la planta de dalt) ja no es descarta per gran.
+
 ## v268
 - **La façana llegida en 3D amb MoGe-2.** «Façana a partir d'una foto → La foto» ara, a més de Magic Mask, passa la foto per **MoGe-2** (el model d'«Escaneja un lloc» que, d'una sola foto, dona tot el que es veu en 3D i en metres). D'aquí Previs troba **la paret que mira la foto com un pla**, i:
   - **la façana de debò**: el que hi ha sobre aquest pla o enfonsat fins a 1,5 m (porxo, vidres), en lloc del contorn de «casa» de Magic Mask, que a la teva foto n'agafava només la meitat;

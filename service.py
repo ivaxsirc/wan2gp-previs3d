@@ -94,6 +94,12 @@ POSE_H3_PROMPT = ("The rough 3D render in <Picture 1> is <Subject 1>; it only de
                   "while its viewpoint, pose and framing change to match <Subject 1>.")
 # v245: a figure dressed as its 3D character (made from its photos) is already the person, in the pose: it is only made real, from its own
 # render alone (with the photo beside it, the models drew the photo's pose again)
+# v270: the straightened façade redrawn as a flat elevation, each kind of thing in its own pure colour, to be read by its colours
+ELEVATION_PROMPT = ("Redraw this photo of a house's façade as a flat architectural elevation drawing, exactly the same layout, the same size "
+                    "and place for everything. Fill every glass surface (windows, glass doors, sliding glass walls, their frames included) "
+                    "with solid pure blue #0000FF; fill every solid door with solid pure orange #FF8000; paint the walls plain white, wooden "
+                    "slats and cladding plain light grey, the roof edge dark grey. Nothing seen through the glass, no furniture, no plants, "
+                    "no people, no shadows, no texture, no perspective: flat colours with thin black outlines.")
 RENDER_PROMPT = ("Turn this 3D render into a real photograph of the same person. Keep exactly the same pose: the arms, the hands, the legs, "
                  "where the head turns, the same camera angle and framing. Keep the same face, hair, sunglasses and clothes. Real skin, real "
                  "fabric, real light. Plain light grey background.")
@@ -8723,7 +8729,7 @@ class PrevisService:
                         added = 0
                         for label in range(1, count):
                             x, y, w, h, area = stats[label]
-                            if area * metres_per_pixel ** 2 < 0.25 or w * h > 0.5 * face_full.sum():
+                            if area * metres_per_pixel ** 2 < 0.25 or w * h > 0.85 * face_full.sum():  # v269: a glass wall is big
                                 continue
                             if (found["Finestres"][y:y + h, x:x + w] | found["Portes"][y:y + h, x:x + w]).mean() > 0.3:
                                 continue  # Magic Mask has it
@@ -8741,6 +8747,101 @@ class PrevisService:
                     print(f"[Previs 3D] MoGe-2 could not read the façade in 3D ({error}): Magic Mask's outline is kept")
             if found["Façana"].sum() < 0.02 * found["Façana"].size:
                 raise RuntimeError("Magic Mask found no house in the photo: mark it yourself in Photoshop (a layer «Façana»).")
+            # v269 (the user: «it does not read it well; what do you read in the photo?»): the openings read as a person reads them. The
+            # façade straightened (its four corners to a rectangle of its size in metres) is shown to Deepy, who says where each window,
+            # door and glass wall is on it; those boxes, put back on the photo, take the place of Magic Mask's (which misses a glass wall
+            # and takes a slatted panel for a window). Magic Mask's stay if Deepy is not there or says nothing.
+            try:
+                client = self.plugin.deepy
+                if True:  # v270: the elevation drawing needs no Deepy; Deepy is asked only if it gives nothing
+                    face_u8 = found["Façana"].astype(np.uint8)
+                    contours, _ = cv2.findContours(face_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    hull = cv2.convexHull(max(contours, key=cv2.contourArea))
+                    quad = cv2.approxPolyDP(hull, 0.02 * cv2.arcLength(hull, True), True).reshape(-1, 2).astype(np.float32)
+                    if len(quad) != 4:
+                        quad = cv2.boxPoints(cv2.minAreaRect(hull)).astype(np.float32)
+                    order = np.argsort(quad[:, 1])
+                    top_two, bottom_two = quad[order[:2]], quad[order[2:]]
+                    tl, tr = top_two[np.argsort(top_two[:, 0])]
+                    bl, br = bottom_two[np.argsort(bottom_two[:, 0])]
+                    ratio = (measured["width_m"] / max(0.5, measured["height_m"])) if measured else max(0.5, float(np.linalg.norm(tr - tl) / max(1.0, np.linalg.norm(bl - tl))))
+                    rw = 1400
+                    rh = max(200, int(rw / max(0.3, min(4.0, ratio))))
+                    rect = np.float32([[0, 0], [rw, 0], [rw, rh], [0, rh]])
+                    forward = cv2.getPerspectiveTransform(np.float32([tl, tr, br, bl]), rect)
+                    straight = cv2.warpPerspective(rgb, forward, (rw, rh))
+                    seen = folder / "exports" / f"{Path(kept).stem}_facana_recta.png"
+                    seen.parent.mkdir(exist_ok=True)
+                    Image.fromarray(straight).save(seen)
+                    # v270 (the user's idea: «turn the real photo into a sketch and say what each thing is»): Qwen Image (Turbo first)
+                    # redraws the straightened façade as a flat elevation drawing with each thing in its colour: the glass pure blue,
+                    # the doors pure orange, the walls white. The colours are then read exactly: each blue or orange patch is an opening.
+                    sketched = None
+                    try:
+                        config = self.config()
+                        model = config.get("photo_model") or "qwen_image_21_turbo_7B"
+                        aspect = min(QWEN_SIZES, key=lambda key: abs(math.log(rw / rh * int(QWEN_SIZES[key].split("x")[1]) / int(QWEN_SIZES[key].split("x")[0]))))
+                        job.update(text="Qwen Image draws the façade as an elevation, each thing in its colour", progress=0.8)
+                        made = next((path for path in self._generate(job, edit_settings(config, model, aspect, ELEVATION_PROMPT, [str(seen)]), 0.8, 0.86)
+                                     if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+                        if made is not None:
+                            drawn = np.asarray(Image.open(made).convert("RGB").resize((rw, rh), Image.LANCZOS)).astype(np.int16)
+                            red, green, blue = drawn[..., 0], drawn[..., 1], drawn[..., 2]
+                            glass = (blue > 150) & (blue - red > 90) & (blue - green > 50)
+                            door = (red > 170) & (green > 70) & (green < 190) & (blue < 90) & (red - green > 50)
+                            sketched = []
+                            for kind, mask in (("window", glass), ("door", door)):
+                                mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+                                count_k, _labels_k, stats_k, _ = cv2.connectedComponentsWithStats(mask)
+                                for label in range(1, count_k):
+                                    x, y, w, h, area = stats_k[label]
+                                    if area >= 0.002 * rw * rh:
+                                        sketched.append({"kind": kind, "box": [x * 1000 / rw, y * 1000 / rh, (x + w) * 1000 / rw, (y + h) * 1000 / rh]})
+                            Image.fromarray(drawn.astype(np.uint8)).save(seen.with_name(f"{Path(kept).stem}_facana_alcat.png"))
+                            print(f"[Previs 3D] The façade's elevation by Qwen: {len(sketched)} openings")
+                    except Exception as error:  # noqa: BLE001 - Deepy reads it then
+                        if job.cancelled:
+                            raise
+                        print(f"[Previs 3D] The façade's elevation could not be drawn ({error})")
+                    job.update(text="Deepy reads the windows and doors of the façade", progress=0.86)
+                    request = ("This is one side of a house, straightened: its face fills the picture from corner to corner"
+                               + (f", about {measured['width_m']:.1f} m wide and {measured['height_m']:.1f} m high" if measured else "") + ". "
+                               "List every opening in this face: each window, each door, each glass wall or sliding glass door (one box for each "
+                               "glazed opening, its frame included). Do not list wooden slat panels, cladding, plants, furniture seen through the "
+                               "glass, or the roof. Answer with one JSON object and nothing else: {\"openings\": [{\"kind\": \"window\" or \"door\" "
+                               "(a door, or glass reaching the floor that one walks through), \"box\": [left, top, right, bottom] from 0 to 1000 of "
+                               "the picture's width and height}]}.")
+                    answer = None
+                    if sketched:  # the coloured elevation read exactly; Deepy checks it when it is there (it sees both pictures)
+                        answer = sketched
+                    elif not client.unavailable_reason:
+                        with deepy_ask(client, request, media=[str(seen)], workspace="temporary", title=unique_title("Previs 3D - façade"),
+                                       instructions=LOOK_ONCE + " Answer with the JSON object alone.") as deepy_job:
+                            job.handle = deepy_job
+                            result = deepy_job.result()
+                            job.handle = None
+                        answer = (any_json(str(result.reply or result.text or "")) or {}).get("openings") if result.status == "done" else None
+                    if isinstance(answer, list) and answer:
+                        back = cv2.getPerspectiveTransform(rect, np.float32([tl, tr, br, bl]))
+                        windows_mask = np.zeros(rgb.shape[:2], np.uint8)
+                        doors_mask = np.zeros(rgb.shape[:2], np.uint8)
+                        for entry in answer:
+                            try:
+                                x0, y0, x1, y1 = (float(value) for value in entry.get("box"))
+                            except (TypeError, ValueError, AttributeError):
+                                continue
+                            if max(x0, y0, x1, y1) <= 1.0:
+                                x0, y0, x1, y1 = (value * 1000 for value in (x0, y0, x1, y1))
+                            corners_r = np.float32([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) * np.float32([rw / 1000, rh / 1000])
+                            on_photo = cv2.perspectiveTransform(corners_r[None], back)[0].astype(np.int32)
+                            cv2.fillPoly(doors_mask if str(entry.get("kind")).lower().startswith("door") else windows_mask, [on_photo], 1)
+                        if windows_mask.any() or doors_mask.any():
+                            found["Finestres"], found["Portes"] = windows_mask > 0, doors_mask > 0
+                            print(f"[Previs 3D] The façade read: {len(answer)} openings ({'the coloured elevation' if answer is sketched else 'Deepy'})")
+            except Exception as error:  # noqa: BLE001 - Magic Mask's openings stand
+                if job.cancelled:
+                    raise
+                print(f"[Previs 3D] Deepy could not read the façade ({error}): Magic Mask's openings are kept")
             # v267 (the user: «with DeepBump, as in v256»): the relief of the photo read by DeepBump (when downloaded), as a height: a
             # window or a door sits back in the wall; something Magic Mask took for one that does not (a poster, a painted sign, a
             # window's reflection on a car) goes to a layer of its own, «Dubtoses», for the user to look at

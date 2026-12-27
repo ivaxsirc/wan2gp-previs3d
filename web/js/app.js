@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '270';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '271';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -3314,6 +3314,50 @@ function facadePhotoDialog(given = null) {
   pictures.append(shot, face);
   const counts = h('p', {class: 'note'});
   const colours = {window: '#1e78ff', door: '#f08c00', wood: '#a8784c', recess: 'rgba(255,255,255,0.85)', none: 'rgba(120,120,120,0.35)', 'no-wood': 'rgba(120,120,120,0.35)', 'no-recess': 'rgba(120,120,120,0.2)'};
+  // v271 (the user: «what do these options mean, if I do not see the plan?»): the house seen from above, its walls, the side chosen in
+  // yellow and an eye where the photo was taken from; a click near a side chooses it
+  const map = h('canvas', {width: 240, height: 240, style: 'background:#1d1b17;border-radius:8px;cursor:pointer;display:block', title: t('Click the side of the house that the photo shows')});
+  const mapNote = h('span', {class: 'note'}, t('Seen from above. Yellow: the side the photo shows; the eye: where it was taken from. Click a side to choose it.'));
+  const walls = state.scene.objects.filter((item) => item.type === 'wall' && (item.level || 0) === Math.min(...state.scene.objects.filter((entry) => entry.type === 'wall').map((entry) => entry.level || 0)));
+  const footprint = (() => {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const item of walls) {
+      const turned = Math.abs(((item.rotation?.[1] || 0) % 180 + 180) % 180 - 90) < 45;
+      const w = (turned ? item.size.d : item.size.w) / 2, d = (turned ? item.size.w : item.size.d) / 2;
+      x0 = Math.min(x0, item.position[0] - w); x1 = Math.max(x1, item.position[0] + w);
+      z0 = Math.min(z0, item.position[2] - d); z1 = Math.max(z1, item.position[2] + d);
+    }
+    return Number.isFinite(x0) ? {x0, z0, x1, z1} : null;
+  })();
+  const drawMap = () => {
+    const c = map.getContext('2d');
+    c.clearRect(0, 0, map.width, map.height);
+    if (!footprint) { c.fillStyle = '#aaa'; c.font = '12px sans-serif'; c.fillText(t('No walls yet'), 70, 120); return; }
+    const pad = 40, span = Math.max(footprint.x1 - footprint.x0, footprint.z1 - footprint.z0) || 1;
+    const k = (map.width - 2 * pad) / span;
+    const ox = pad + ((map.width - 2 * pad) - (footprint.x1 - footprint.x0) * k) / 2, oz = pad + ((map.height - 2 * pad) - (footprint.z1 - footprint.z0) * k) / 2;
+    const X = (x) => ox + (x - footprint.x0) * k, Z = (z) => oz + (z - footprint.z0) * k;
+    c.fillStyle = '#d8d2c4';
+    for (const item of walls) {
+      const turned = Math.abs(((item.rotation?.[1] || 0) % 180 + 180) % 180 - 90) < 45;
+      const w = (turned ? item.size.d : item.size.w) / 2, d = (turned ? item.size.w : item.size.d) / 2;
+      c.fillRect(X(item.position[0] - w), Z(item.position[2] - d), Math.max(1.5, 2 * w * k), Math.max(1.5, 2 * d * k));
+    }
+    const [a, b, eye] = {bottom: [[footprint.x0, footprint.z1], [footprint.x1, footprint.z1], [0, 1]], top: [[footprint.x0, footprint.z0], [footprint.x1, footprint.z0], [0, -1]],
+      left: [[footprint.x0, footprint.z0], [footprint.x0, footprint.z1], [-1, 0]], right: [[footprint.x1, footprint.z0], [footprint.x1, footprint.z1], [1, 0]]}[side.value];
+    c.strokeStyle = '#ffd23c'; c.lineWidth = 6; c.beginPath(); c.moveTo(X(a[0]), Z(a[1])); c.lineTo(X(b[0]), Z(b[1])); c.stroke();
+    const mx = (X(a[0]) + X(b[0])) / 2 + eye[0] * 26, mz = (Z(a[1]) + Z(b[1])) / 2 + eye[1] * 26;
+    c.font = '20px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('👁', mx, mz);
+    c.fillStyle = '#9a9488'; c.font = '11px sans-serif';
+    c.fillText(t('Plan\'s top'), map.width / 2, 10); c.fillText(t('Plan\'s bottom'), map.width / 2, map.height - 8);
+  };
+  map.addEventListener('click', (event) => {
+    const rect = map.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width - 0.5, y = (event.clientY - rect.top) / rect.height - 0.5;
+    side.value = Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : (y > 0 ? 'bottom' : 'top');
+    drawMap();
+  });
+  side.addEventListener('change', drawMap);
   const depthOf = h('input', {type: 'number', step: '0.05', min: '0.05', max: '1', value: '0.3', style: 'width:6em'});
   // v189: the top storey narrower than the one below in the photo: made as wide as the photo shows it
   const fitTop = h('input', {type: 'checkbox', checked: true});
@@ -3415,12 +3459,14 @@ function facadePhotoDialog(given = null) {
     h('div', {class: 'field'}, h('label', {}, t('File')), file),
     h('div', {class: 'field'}, h('label', {}, t('No PSD yet? The photo (Magic Mask marks it)')), photoFile), download,
     h('div', {class: 'field'}, h('label', {}, t('Side of the house')), side),
+    h('div', {style: 'display:flex;gap:12px;align-items:center'}, map, mapNote),
     h('div', {class: 'field'}, h('label', {}, t('How far the glass and wood sit back (m)')), depthOf),
     fitRow, sideRow,
     pictures, counts,
     h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', onclick: apply}, t('Build this side again'))));
   dialog.classList.add('wide');
   dialog.addEventListener('close', () => dialog.classList.remove('wide'), {once: true});
+  drawMap();
   if (given) showRead(given);
 }
 

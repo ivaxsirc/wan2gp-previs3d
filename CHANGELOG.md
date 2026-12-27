@@ -1,5 +1,8 @@
 # Previs 3D: versions / versions
 
+## v271
+- **«Costat de la casa» amb la casa vista des de dalt.** A «Façana a partir d'una foto», al costat del desplegable hi ha un dibuix de les parets de la casa vistes des de dalt (la planta baixa): el costat triat surt en **groc** i un **ull** marca des d'on es va fer la foto. Clicant a prop d'un costat del dibuix el tries directament, sense haver de saber què vol dir «la de baix del plànol».
+
 ## v270
 - **La teva idea: la façana passada a dibuix, amb cada cosa d'un color.** Un cop redreçada, **Qwen Image (Turbo)** redibuixa la façana com un **alçat d'arquitecte**, pla i amb colors purs: tots els vidres (finestres, portes de vidre, finestrals) en **blau**, les portes en **taronja**, les parets en blanc i la fusta en gris. Llavors Previs no ha d'endevinar res: cada taca blava és una obertura de vidre i cada taca taronja una porta, llegides píxel a píxel. Si el dibuix no dona cap obertura, ho llegeix Deepy (v269), i si tampoc, Magic Mask. El dibuix es guarda a «exports» (…_facana_alcat.png) al costat de la façana redreçada, per veure què ha entès.
 

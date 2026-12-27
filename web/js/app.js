@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '260';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '261';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -3055,6 +3055,32 @@ function drawnWallsDialog() {
   let guessedLevel = false;
   const sameNote = h('p', {class: 'note'});
   const next = h('div', {class: 'note', hidden: true, style: 'border:1px solid #c9a227;border-radius:8px;padding:8px 10px;margin:6px 0'});
+  // v261 (the user: «the furniture of the first storey it let me, of the other no»): every storey built from drawn walls, each with
+  // its furniture from its own plan, whenever the dialog is open (not only the one just built)
+  const storeysRow = h('div', {style: 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px'});
+  const furnish = async (entry) => {
+    try {
+      const blob = await (await fetch(api.fileUrl(state.scene.id, entry.plan))).blob();
+      const job = await api.furniturePlan(state.scene.id, new File([blob], `planol_planta_${entry.level}.png`, {type: blob.type || 'image/png'}), entry.level);
+      closeDialog();
+      state.jobs.push(job);
+      showBusy(job);
+      pollJobs();
+    } catch (error) { fail(error); }
+  };
+  const showStoreys = async (just = null) => {
+    let storeys = [];
+    try { storeys = (await api.wallsDrawingStoreys(state.scene.id)).storeys || []; } catch { storeys = []; }
+    storeys = storeys.filter((entry) => entry.plan).sort((a, b) => a.level - b.level);
+    if (!storeys.length) return;
+    const furnished = new Set(state.scene.objects.filter((entry) => entry.drawn_furniture !== undefined).map((entry) => entry.drawn_furniture));
+    storeysRow.replaceChildren(h('span', {}, t('Furniture from its plan:')), ...storeys.map((entry) => h('button', {class: entry.level === just ? 'primary small' : 'plain small', type: 'button',
+      onclick: () => furnish(entry)}, `${levelName({id: entry.level})}${furnished.has(entry.level) ? ' ✓' : ''}`)),
+      h('button', {class: 'plain small', type: 'button', onclick: () => closeDialog()}, t('Done: close')));
+    if (!next.contains(storeysRow)) next.append(storeysRow);
+    if (just === null && !next.dataset.intro) next.dataset.intro = '1', next.prepend(h('span', {}, t('Storeys already built: add another below, or put in the furniture of one.')), h('br'));
+    next.hidden = false;
+  };
   const guessLevel = (name) => {
     const words = String(name || '').toLowerCase();
     const found = [[/soterr|sotan|basement|semis/, -1], [/baix|ground|planta.?0|\bpb\b|bajo/, 0], [/primer|first|planta.?1|\bp1\b/, 1],
@@ -3119,18 +3145,8 @@ function drawnWallsDialog() {
       guessedLevel = false;
       sameNote.textContent = '';
       next.replaceChildren(h('strong', {}, t('«{storey}» is built.', {storey: levelName({id: storey})})), ' ', summary, h('br'),
-        t('Another storey: choose its file or its plan below (the storey is already the next one up). Or go on with this one\'s furniture.'), h('br'),
-        h('button', {class: 'primary small', type: 'button', disabled: !plan, onclick: async () => {
-          try {
-            const blob = await (await fetch(api.fileUrl(state.scene.id, plan))).blob();
-            const job = await api.furniturePlan(state.scene.id, new File([blob], `planol_planta_${storey}.png`, {type: blob.type || 'image/png'}), storey);
-            closeDialog();
-            state.jobs.push(job);
-            showBusy(job);
-            pollJobs();
-          } catch (error) { fail(error); }
-        }}, t('The furniture of «{storey}» from its plan', {storey: levelName({id: storey})})),
-        ' ', h('button', {class: 'plain small', type: 'button', onclick: () => closeDialog()}, t('Done: close')));
+        t('Another storey: choose its file or its plan below (the storey is already the next one up). Or go on with this one\'s furniture.'));
+      await showStoreys(storey);
       next.hidden = false;
     } catch (error) { fail(error); }
   };
@@ -3149,6 +3165,7 @@ function drawnWallsDialog() {
     h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), buildButton));
   dialog.classList.add('wide');
   dialog.addEventListener('close', () => dialog.classList.remove('wide'), {once: true});
+  showStoreys();
 }
 
 // v187 (the user: «the real picture of the façade … join the two windows below and make them bigger, as like as it can»): a photo of

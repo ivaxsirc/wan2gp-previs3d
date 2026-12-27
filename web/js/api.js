@@ -73,6 +73,7 @@ export const api = {
   furniturePlanBuild: (id, body) => call('POST', `${BASE}/scenes/${id}/furniture-plan/build`, body),  // v195
   facadePhoto: (id, file) => call('POST', `${BASE}/scenes/${id}/facade-photo`, form({drawing: file})),  // v187
   facadePhotoApply: (id, body) => call('POST', `${BASE}/scenes/${id}/facade-photo/apply`, body),  // v187
+  wallsDrawingStoreys: (id) => call('GET', `${BASE}/scenes/${id}/walls-drawing/storeys`),  // v261
   wallsDrawingBuild: (id, body) => call('POST', `${BASE}/scenes/${id}/walls-drawing/build`, body),  // v181
   houseTrace: (id, fields) => call('POST', `${BASE}/scenes/${id}/house-trace`, form(fields)),  // v177
   houseFromPlan: (id, fields) => call('POST', `${BASE}/scenes/${id}/house-from-plan`, form(fields)),

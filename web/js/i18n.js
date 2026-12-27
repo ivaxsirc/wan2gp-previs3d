@@ -800,6 +800,8 @@ const CA = {
   'Hob': 'Fogons',
   'Kitchen sink': 'Pica de cuina',
   'Glass partition': 'Mampara de vidre',
+  'Furniture from its plan:': 'Mobles a partir del seu plànol:',
+  'Storeys already built: add another below, or put in the furniture of one.': 'Plantes ja fetes: afegeix-ne una altra a sota, o posa els mobles d\'una.',
   '«{storey}» is built.': '«{storey}» està feta.',
   'Another storey: choose its file or its plan below (the storey is already the next one up). Or go on with this one\'s furniture.': 'Una altra planta: tria a sota el seu fitxer o el seu plànol (la planta ja és la següent de dalt). O continua amb els mobles d\'aquesta.',
   'The furniture of «{storey}» from its plan': 'Els mobles de «{storey}» a partir del plànol',

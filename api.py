@@ -877,6 +877,11 @@ def create_app(service) -> FastAPI:
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
 
+    @app.get("/api/scenes/{scene_id}/walls-drawing/storeys")
+    def walls_drawing_storeys(scene_id: str):
+        """v261: the storeys built from drawn walls, with their plans (for their furniture)."""
+        return {"storeys": service._drawn_storeys(scene_id)}
+
     @app.post("/api/scenes/{scene_id}/walls-drawing/build")
     def walls_drawing_build(scene_id: str, request: DrawnBuild):
         try:

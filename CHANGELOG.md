@@ -1,5 +1,8 @@
 # Previs 3D: versions / versions
 
+## v261
+- **Els mobles de qualsevol planta, no només de l'última.** A «Parets dibuixades al plànol», la finestra mostra totes les plantes ja fetes amb un botó per a cadascuna: **«Mobles a partir del seu plànol: Planta baixa · Planta 1 …»**. Cada botó agafa el plànol d'aquella planta i proposa els seus mobles. També surt en obrir la finestra, així pots fer les parets de totes les plantes primer i els mobles després, en l'ordre que vulguis. Les plantes que ja tenen mobles porten una ✓.
+
 ## v260
 - **Parets dibuixades: després de fer una planta, continues.** La finestra ja no es tanca quan construeixes les parets. A dalt et diu que la planta està feta i et dona dos camins: **una altra planta** (tries el seu fitxer o el seu plànol, i la planta ja és la següent de dalt) o **«Els mobles de … a partir del plànol»**, que agafa el mateix plànol i proposa els mobles (el detector de mobles i Deepy) en aquella planta. Quan acaba, s'obre «Mobles del plànol» per revisar-los i posar-los.
 - Els mobles van al lloc de les parets de la seva planta també quan la planta s'ha posat sobre una altra (v259).

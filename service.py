@@ -7835,7 +7835,7 @@ class PrevisService:
             read = record.get("read") or {}
             found.append({"level": int(record.get("level") or 0), "size": read.get("size"), "extent": read.get("extent"),
                           "metres_per_pixel": record.get("metres_per_pixel"), "from_house": bool(record.get("from_house")),
-                          "centre": record.get("centre")})
+                          "centre": record.get("centre"), "plan": read.get("plan") or ""})
         return found
 
     def _house_record_for(self, scene_id: str, size: Any, level: int | None = None) -> dict[str, Any] | None:

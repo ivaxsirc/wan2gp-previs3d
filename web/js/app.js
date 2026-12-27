@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '261';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '264';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -2142,6 +2142,40 @@ function characterDialog(item) {
   });
   // v241: from one photo, the person is first stood with the arms away from the body: a hand on the hip joins the arm to the body
   const apart = h('input', {type: 'checkbox', checked: true});
+  // v262 (OpenPersonGS's turnaround): from the front photo, a video of the person turning round on the spot; its frames a quarter turn
+  // apart fill the four views, to look at (and change) before the character is made
+  const turnNote = h('p', {class: 'note'});
+  const setFile = (slot, file) => {
+    const list = new DataTransfer();
+    list.items.add(file);
+    slot.input.files = list.files;
+    slot.preview.src = URL.createObjectURL(file);
+    slot.preview.hidden = false;
+  };
+  const turnButton = h('button', {class: 'plain', type: 'button', onclick: async () => {
+    const front = slots[0].input.files?.[0];
+    if (!front) { toast(t('The front photo is needed.'), 'error'); return; }
+    turnButton.disabled = true;
+    turnNote.textContent = t('Turning the person round in a video (FastH3 / H3): a few minutes…');
+    try {
+      await save();
+      const job = await api.turnaround(state.scene.id, front);
+      state.jobs.push(job);
+      renderJobs();
+      pollJobs();
+      const done = await waitForJob(job.id);
+      if (done.status !== 'done' || !done.result?.views) throw new Error(done.error || t('The turnaround video could not be made.'));
+      const views = done.result.views;
+      for (let index = 1; index < 4; index++) {
+        const blob = await (await fetch(api.fileUrl(state.scene.id, views[index]))).blob();
+        setFile(slots[index], new File([blob], views[index].split('/').pop(), {type: 'image/png'}));
+      }
+      apart.checked = false;
+      turnNote.replaceChildren(t('The four views are from the video: check that each is the right side (swap a photo if not), then make the character.'), ' ',
+        h('a', {href: api.fileUrl(state.scene.id, done.result.video), target: '_blank'}, t('See the video')));
+    } catch (error) { turnNote.textContent = ''; fail(error); }
+    turnButton.disabled = false;
+  }}, t('The other three views from a turnaround video…'));
   const go = async () => {
     const files = slots.map((slot) => slot.input.files?.[0]).filter(Boolean);
     if (!slots[0].input.files?.[0]) { toast(t('The front photo is needed.'), 'error'); return; }
@@ -2161,6 +2195,7 @@ function characterDialog(item) {
     h('div', {class: 'actions', style: 'justify-content:flex-start;align-items:flex-start;gap:14px'},
       ...slots.map((slot) => h('label', {style: 'display:flex;flex-direction:column;gap:4px;max-width:180px'}, h('strong', {}, slot.label), slot.input, slot.preview))),
     h('p', {class: 'note'}, t('The mesh is put on the mannequin\u2019s skeleton: every pose and joint moves it. It is an automatic skinning: where an arm touches the body in the photos, they may stretch together.')),
+    h('div', {class: 'actions', style: 'justify-content:flex-start'}, turnButton), turnNote,
     h('label', {class: 'check'}, apart, t('With the front photo alone: first stand the person with the arms away from the body (recommended: a hand on the hip or in a pocket joins the arm to the body, and bending it tears the mesh)')),
     h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', onclick: go}, t('Make the character'))));
 }
@@ -3078,6 +3113,8 @@ function drawnWallsDialog() {
       onclick: () => furnish(entry)}, `${levelName({id: entry.level})}${furnished.has(entry.level) ? ' ✓' : ''}`)),
       h('button', {class: 'plain small', type: 'button', onclick: () => closeDialog()}, t('Done: close')));
     if (!next.contains(storeysRow)) next.append(storeysRow);
+    // v264: opened again, the storey proposed is the next one up from those built (the file's name may still say otherwise)
+    if (just === null && !read) levelOf.value = String(Math.max(...storeys.map((entry) => entry.level)) + 1);
     if (just === null && !next.dataset.intro) next.dataset.intro = '1', next.prepend(h('span', {}, t('Storeys already built: add another below, or put in the furniture of one.')), h('br'));
     next.hidden = false;
   };
@@ -3448,6 +3485,9 @@ function furniturePlanDialog(given = null) {
       renderAll();
       closeDialog();
       toast(t('Furniture put in: {count} pieces.', {count: done.pieces}));
+      // v264 (the user: «once the furniture is in, the window goes and I cannot go back to the other storey»): a house built from drawn
+      // walls goes back to its storeys, to build the next one or furnish another
+      if (state.scene.objects.some((entry) => entry.drawn_walls !== undefined && entry.type === 'wall')) drawnWallsDialog();
     } catch (error) { fail(error); }
   };
   const dialog = openDialog(h('h3', {}, t('Furniture from the plan')), status, given ? null : houseLayersRow('furniture'),
@@ -7980,6 +8020,8 @@ function settingsDialog() {
     recon_model: h('select', {}, (state.status?.recon_models || []).map((entry) => h('option', {value: entry.id, selected: entry.id === config.recon_model}, t(entry.label)))),
     realistic_model: h('input', {type: 'text', value: config.realistic_model}),
     anyangle_model: h('select', {}, [['qwen_image_21_7B', t('Qwen Image 2.1 (40 steps, best)')], ['qwen_image_21_turbo_7B', t('Qwen Image 2.1 Turbo (8 steps, faster)')]].map(([value, label]) => h('option', {value, selected: value === config.anyangle_model}, label))),
+    turnaround_model: h('input', {type: 'text', class: 'field', value: config.turnaround_model || 'auto', placeholder: 'auto'}),
+    turnaround_resolution: h('select', {}, ['720p', '1080p'].map((value) => h('option', {value, selected: value === (config.turnaround_resolution || '720p')}, value))),
     relief: h('select', {}, [['simple', t('Simple: from the picture\'s light and dark (no download)')], ['deepbump', t('DeepBump: a network that reads the relief (GPL-3, downloaded apart)')]]
       .map(([value, label]) => h('option', {value, selected: value === (config.relief || 'simple')}, label))),
     structure_model: h('select', {}, [['z_image_control2_1', 'Z-Image ControlNet v2.1'], ['z_image_control2_1_8s', 'Z-Image ControlNet v2.1, 8 steps'], ['z_image_control2', 'Z-Image ControlNet v2'], ['z_image_control', 'Z-Image ControlNet v1']].map(([value, label]) => h('option', {value, selected: value === config.structure_model}, label))),
@@ -7991,6 +8033,7 @@ function settingsDialog() {
     fieldRow(t('Mesh detail added'), fields.shape_refine, t('Before the texture: engravings, edges, mouldings')), fieldRow(t('Detail level'), fields.shape_refine_level),
     fieldRow(t('Mesh textures'), fields.shape_texture, t('Painted on the mesh in the same generation, from the same picture. With Photo colours on, the set shows the mesh in these colours')),
     fieldRow(t('Scans'), fields.recon_model), fieldRow(t('Structure'), fields.structure_model, t('Draws a photo on the depth map in Keep positions')), fieldRow(t('Real photos (AnyAngle)'), fields.anyangle_model, t('Turns the real photo of a scan to the frame’s camera')), fieldRow(t('Realistic frames'), fields.realistic_model, t('An image editor that takes reference pictures (H3-Image by default)')),
+    fieldRow(t('Turnaround video model'), h('div', {}, fields.turnaround_model, ' ', fields.turnaround_resolution), t('For the views of a 3D character: the person turned round on the spot (as OpenPersonGS). «auto» takes FastH3 Omni 8-Step Ref2VA if this WanGP has it, else MiniMax H3 Ref2VA; or write the name WanGP shows.')),
     fieldRow(t('Relief of the textures'), h('div', {}, fields.relief, state.status?.deepbump ? h('span', {class: 'note'}, ' ', t('DeepBump is downloaded.'))
       : h('button', {class: 'plain small', type: 'button', onclick: async () => {
         if (!state.scene) { toast(t('Open a set first.'), 'error'); return; } try { const job = await api.installDeepbump(state.scene.id); state.jobs.push(job); renderJobs(); pollJobs(); toast(t('Downloading DeepBump…')); } catch (error) { fail(error); }
@@ -8000,7 +8043,7 @@ function settingsDialog() {
       try {
         const saved = await api.saveSettings({image_model: fields.image_model.value.trim(), shape_model: fields.shape_model.value, shape_mode: +fields.shape_mode.value, shape_texture: fields.shape_texture.value,
           shape_refine: fields.shape_refine.value, shape_refine_level: +fields.shape_refine_level.value, photo_model: fields.photo_model.value,
-          recon_model: fields.recon_model.value, realistic_model: fields.realistic_model.value.trim(), structure_model: fields.structure_model.value, anyangle_model: fields.anyangle_model.value, relief: fields.relief.value});
+          recon_model: fields.recon_model.value, realistic_model: fields.realistic_model.value.trim(), structure_model: fields.structure_model.value, anyangle_model: fields.anyangle_model.value, relief: fields.relief.value, turnaround_model: fields.turnaround_model.value.trim() || 'auto', turnaround_resolution: fields.turnaround_resolution.value});
         state.status.config = saved;
         if (fields.relief.value === 'deepbump' && !state.status?.deepbump) toast(t('Download DeepBump first: until then the simple relief stays.'));
         stage.setReliefSource(reliefSource());

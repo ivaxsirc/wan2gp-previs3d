@@ -54,6 +54,10 @@ DEFAULT_CONFIG = {
     # v255: the relief of the textures from photos: "simple" (from the picture's light and dark, in the browser) or "deepbump" (DeepBump's
     # network, GPL-3, downloaded apart by the user with its button; ONNX Runtime on the CPU)
     "relief": "simple",
+    # v262: the video model that turns a person round on the spot (OpenPersonGS's turnaround: MiniMax H3 Ref2VA, fixed camera), for the
+    # four views of a 3D character; "auto": the first of TURNAROUND_MODELS this WanGP knows
+    "turnaround_model": "auto",
+    "turnaround_resolution": "720p",  # v263: "720p" or "1080p" (portrait)
     # Qwen Image 2.1 Turbo (8 steps) first everywhere (v51, the user's choice: the full one takes too long); the full one stays a choice.
     # AnyAngle keeps the full model: its LoRA was trained on it.
     "photo_model": "qwen_image_21_turbo_7B",        # a piece of a photo -> the object alone and whole ("Clay from the photo", "Draw it alone")
@@ -5534,6 +5538,104 @@ class PrevisService:
         return src, image
 
     # v216: a character from photos, on a figure -------------------------------------------------------------------------------------------
+
+    # v262 (the user: «can you bring in OpenPersonGS? when it asks for the front, the sides and the back, with pictures this good the
+    # figure it makes will be better»): OpenPersonGS's first step, its turnaround: one photo becomes a video of the person turning round
+    # on the spot in front of a camera that does not move (not a camera going round: that one breathes and drags the background along).
+    # Its frames a quarter turn apart are the four views a 3D character is made from, all of the same person, light and distance.
+    TURNAROUND_MODELS = ("minimax_h3_ref2va", "minimax_h3_ref2v", "minimax_h3_pruned", "minimax_h3", "minimax_h3_fl2va", "minimax_h3_i2v")
+
+    def _wangp_models(self) -> list[tuple[str, str]]:
+        """v263: the models of this WanGP as (model type, name), read from its own model files (defaults/ and finetunes/ next to plugins/):
+        a model is found by the name WanGP shows («FastH3 Omni 8-Step Ref2VA 20B»), whatever its file is called."""
+        found = []
+        here = Path(__file__).resolve()
+        for root in here.parents[:4]:
+            for folder in (root / "defaults", root / "finetunes"):
+                for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+                    try:
+                        data = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    model = data.get("model") if isinstance(data.get("model"), dict) else data
+                    found.append((path.stem, str(model.get("name") or path.stem)))
+            if found:
+                break
+        return found
+
+    def _turnaround_model(self, wanted: str) -> str:
+        """The video model for the turnaround: the one named in Models (by its type or by the name WanGP shows), else FastH3 Omni Ref2VA
+        (8 steps: the user's choice, fast and good at 720p and 1080p), else MiniMax H3 Ref2VA, else the first H3 video model known."""
+        models = self._wangp_models()
+        fold = lambda text: re.sub(r"[^a-z0-9]+", "", str(text).lower())  # noqa: E731
+        if wanted and wanted != "auto":
+            for kind, name in models:
+                if fold(wanted) in (fold(kind), fold(name)):
+                    return kind
+            return wanted
+        for words in (("fasth3", "omni", "ref2va"), ("fasth3", "ref2va"), ("h3", "ref2va"), ("fasth3", "omni")):
+            for kind, name in models:
+                text = fold(f"{kind} {name}")
+                if all(word in text for word in words) and "image" not in text:
+                    return kind
+        known = [name for name in self.TURNAROUND_MODELS if self._has_model(name)]
+        if not known and any(self._has_model(name) is False for name in self.TURNAROUND_MODELS):
+            raise RuntimeError("This WanGP has no MiniMax H3 video model: update WanGP, or write the model's name in Models → «Turnaround video model».")
+        return known[0] if known else self.TURNAROUND_MODELS[0]
+    TURNAROUND_PROMPT = ("The person of <Picture 1>, the same face, hair, body and clothes, stands on the spot in the middle of the frame and "
+                         "slowly turns round once to their left, at an even speed, a whole turn, until facing the camera again: the front, "
+                         "their right side, their back, their left side, the front. The camera does not move at all: no orbit, no zoom, no pan. "
+                         "The whole body always in the frame, from the head to the feet, the feet on the floor, standing straight, the arms a "
+                         "little away from the body. A plain light grey studio background, soft even light, no shadows on the wall. Silent.")
+
+    def turnaround(self, scene_id: str, photo: Path) -> dict[str, Any]:
+        kept = self.store.keep_file(scene_id, photo, "plates", f"turn_{photo.stem}")
+        source = self.store.resolve(scene_id, kept)
+
+        def work(job: Job):
+            import cv2
+            config = self.config()
+            model = self._turnaround_model(str(config.get("turnaround_model") or "auto").strip())
+            names = dict(self._wangp_models())
+            fast = any(word in f"{model} {names.get(model, '')}".lower() for word in ("fast", "8-step", "8step", "distill"))
+            size = "1080x1920" if str(config.get("turnaround_resolution")) == "1080p" else "720x1280"
+            # H3 makes its length in blocks of 17 frames (+5): 124 frames, about five seconds at 24 per second, as OpenPersonGS
+            settings = {"model_type": model, "prompt": self.TURNAROUND_PROMPT, "resolution": size, "video_length": 124}
+            if fast:  # a distilled model is trained for its 8 steps at guidance 1
+                settings.update({"num_inference_steps": 8, "guidance_scale": 1.0})
+            else:
+                settings["num_inference_steps"] = 20
+            if any(word in model for word in ("fl2v", "i2v")):  # a first-frame model: the photo is where it starts
+                settings.update({"image_start": str(rgb_copy(source)), "image_prompt_type": "S"})
+            else:  # a reference model (Ref2VA): the photo as the person to keep
+                settings.update({"image_refs": [str(rgb_copy(source))], "video_prompt_type": "KI"})
+            job.update(text=f"Turning the person round on the spot ({names.get(model, model)}, {size}, 124 frames)", progress=0.03)
+            files = self._generate(job, settings, 0.03, 0.9)
+            video = next((path for path in files if path.suffix.lower() in (".mp4", ".webm", ".mov", ".mkv")), None)
+            if video is None:
+                raise RuntimeError(f"The video model gave no video ({', '.join(path.name for path in files) or 'nothing'}).")
+            kept_video = self.store.keep_file(scene_id, video, "plates", f"turnaround_{photo.stem}{video.suffix}")
+            capture = cv2.VideoCapture(str(self.store.resolve(scene_id, kept_video)))
+            frames = []
+            while True:
+                ok, frame = capture.read()
+                if not ok:
+                    break
+                frames.append(frame)
+            capture.release()
+            if len(frames) < 8:
+                raise RuntimeError("The turnaround video has too few frames.")
+            # a whole turn over the video: front, right side, back, left side a quarter apart (the last frame is the front again)
+            span = len(frames) - 1
+            views = []
+            for index, name in enumerate(("front", "right", "back", "left")):
+                frame = frames[min(span, round(index * span / 4))]
+                path = self.store.folder(scene_id) / "plates" / f"turn_{object_key(photo.stem)}_{name}_{uuid.uuid4().hex[:5]}.png"
+                cv2.imwrite(str(path), frame)
+                views.append(f"plates/{path.name}")
+            return {"video": kept_video, "views": views, "model": model}
+
+        return self._start("turnaround", scene_id, "Turnaround video of the person", work)
 
     def character_from_photos(self, scene_id: str, object_id: str, photos: list[Path], apart: bool = True) -> dict[str, Any]:
         """A person's (or a character's) 3D mesh from its photos, for a figure: four views (front, right, back, left: Pixal3D Multi-View,

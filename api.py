@@ -182,6 +182,8 @@ class Settings(BaseModel):
     anyangle_model: str | None = None
     people_method: str | None = None  # v240
     relief: str | None = None  # v255
+    turnaround_model: str | None = None  # v262
+    turnaround_resolution: str | None = None  # v263
 
 
 def _json_object(text: str) -> dict:
@@ -319,6 +321,15 @@ def create_app(service) -> FastAPI:
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/photo-model")
     def photo_model(scene_id: str, object_id: str, how: str = "auto"):
         return service.model_from_photo(scene_id, object_id, how if how in ("auto", "object", "place") else "auto")
+
+    @app.post("/api/scenes/{scene_id}/turnaround")
+    async def turnaround(scene_id: str, photo: UploadFile = File(...)):
+        """v262: one photo of a person turned round on the spot by a video model; its four views a quarter turn apart."""
+        path = _temporary(photo, PICTURES)
+        try:
+            return await run_in_threadpool(service.turnaround, scene_id, path)
+        finally:
+            path.unlink(missing_ok=True)
 
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/character")
     async def character(scene_id: str, object_id: str, photos: list[UploadFile] = File(...), apart: bool = Form(True)):

@@ -1,5 +1,16 @@
 # Previs 3D: versions / versions
 
+## v264
+- **Després de posar els mobles, tornes a les plantes.** Quan premies «Posa els mobles», la finestra es tancava i no hi havia manera de continuar amb l'altra planta. Ara, en una casa feta amb parets dibuixades, després de posar els mobles es torna a obrir «Parets dibuixades al plànol» amb totes les plantes fetes (amb la ✓ a les que ja tenen mobles) i la planta següent ja triada: tries el plànol de la planta de dalt i continues, i així fins a l'última.
+
+## v263
+- **El vídeo de gir amb FastH3 Omni 8-Step Ref2VA 20B.** Previs busca els models del teu WanGP pel nom que hi surt (llegeix els fitxers de models del mateix WanGP), així no cal saber com es diu per dins. Amb «auto» tria **FastH3 Omni 8-Step Ref2VA** si el tens; si no, MiniMax H3 Ref2VA. Amb un model destil·lat de 8 passos fa servir els seus 8 passos i guiatge 1 (amb més passos perd qualitat). A **Models → Model del vídeo de gir** també pots escriure el nom tal com surt a WanGP, i triar **720p** (720×1280, per defecte) o **1080p** (1080×1920), vertical. El vídeo fa 124 fotogrames (uns 5 segons a 24 per segon, la mida que fa servir H3 i OpenPersonGS).
+
+## v262
+- **Les vistes del «Personatge 3D» amb un vídeo de gir, com OpenPersonGS.** Al diàleg «Personatge 3D a partir de fotos», posa només la foto de davant i prem **«Les altres tres vistes amb un vídeo de gir…»**. MiniMax H3 fa un vídeo de la persona girant sobre si mateixa una volta sencera davant d'una càmera quieta (el truc d'OpenPersonGS: no una càmera que hi dona la volta, que fa ballar el fons i l'enfocament). Dels fotogrames a un quart de volta en surten el costat dret, l'esquena i el costat esquerre, tots de la mateixa persona, amb la mateixa llum i a la mateixa distància. Els veus a les caselles abans de fer el personatge (i en pots canviar algun) i pots mirar el vídeo.
+- A **Models → Model del vídeo de gir**: «auto» agafa el primer model de vídeo H3 que tingui el teu WanGP; si el teu el diu d'una altra manera, hi escrius el nom.
+- De moment no hi ha la resta d'OpenPersonGS (els splats 3D quiets): les nostres figures s'han de moure.
+
 ## v261
 - **Els mobles de qualsevol planta, no només de l'última.** A «Parets dibuixades al plànol», la finestra mostra totes les plantes ja fetes amb un botó per a cadascuna: **«Mobles a partir del seu plànol: Planta baixa · Planta 1 …»**. Cada botó agafa el plànol d'aquella planta i proposa els seus mobles. També surt en obrir la finestra, així pots fer les parets de totes les plantes primer i els mobles després, en l'ordre que vulguis. Les plantes que ja tenen mobles porten una ✓.
 

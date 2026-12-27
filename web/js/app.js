@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '264';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '265';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -289,6 +289,30 @@ function levelName(level) {
 const sceneRooms = () => [...new Set((state.scene?.objects || []).map((item) => item.room).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
 // What the free view leaves out while editing: the floors above the one chosen, and the rooms put away.
+// v265: a whole storey moved (right/left, forward/back, up/down) and scaled across, all its pieces together
+function storeyMoveDialog(level) {
+  const field = (value, step) => h('input', {type: 'number', class: 'field', value, step, style: 'width:7em'});
+  const dx = field(0, 0.05), dz = field(0, 0.05), dy = field(0, 0.05), scale = field(100, 1);
+  openDialog(h('h3', {}, t('Move the storey: {storey}', {storey: levelName(sceneLevels().find((entry) => entry.id === level) || {id: level})})),
+    h('p', {class: 'note'}, t('Everything on it moves together: walls, floors, doors, windows, furniture and people. The scale stretches the walls and floors across (not their height, nor the furniture\'s size). The furniture put in later from its plan lands in its new place.')),
+    fieldRow(t('To the right (m)'), dx, t('Negative: to the left (along X).')),
+    fieldRow(t('Forward (m)'), dz, t('Negative: back (along Z).')),
+    fieldRow(t('Up (m)'), dy, t('Negative: down. Its storey height moves too.')),
+    fieldRow(t('Scale (%)'), scale, t('100: as it is; 110: a tenth bigger.')),
+    h('div', {class: 'buttons'}, h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')),
+      h('button', {class: 'primary', onclick: async () => {
+        try {
+          await save();
+          const done = await api.storeyMove(state.scene.id, level, Number(dx.value) || 0, Number(dy.value) || 0, Number(dz.value) || 0, (Number(scale.value) || 100) / 100);
+          const fresh = await api.scene(state.scene.id);
+          adoptServerScene(fresh.scene);
+          renderAll();
+          closeDialog();
+          toast(t('{count} pieces of the storey moved.', {count: done.moved}));
+        } catch (error) { fail(error); }
+      }}, t('Move it'))));
+}
+
 function applyPlanSheets() {
   if (!stage) return;
   stage.showPlanSheets(Boolean(state.planSheets), state.levelFilter === 'all' ? 'all' : state.levelFilter);
@@ -301,9 +325,22 @@ function applyEditorHidden() {
   if (state.soloRoom && !solo) state.soloRoom = '';
   stage.setEditorClip(solo ? roomFootprint(state.soloRoom) : null);
   stage.setEditorCutaway(solo ? roomWalls(state.soloRoom, solo) : null);
+  // v265: what lies over a storey (a ceiling, a roof, the floor of the storey above): put away to see inside
+  const levels = sceneLevels();
+  const lowest = Math.min(0, ...levels.map((level) => level.id));
+  const elevationOf = (id) => Number(levels.find((level) => level.id === id)?.elevation ?? id * 3);
+  const overhead = (item) => {
+    const level = item.level || 0;
+    const flat = item.type === 'plane' || (['box', 'wall'].includes(item.type) && Number(item.size?.h || 1) < 0.45);
+    if (!flat || item.type === 'figure') return false;
+    const height = Number(item.position?.[1] || 0) - elevationOf(level);
+    const floor = item.spec_wall === 'floor' || /^(terra|floor|forjat|suelo)/i.test(item.name || '') || (item.type === 'plane' && item.drawn_walls !== undefined && height < 0.3);
+    return height > 1.8 || (floor && level > lowest && item.id !== 'floor');
+  };
   const ids = state.scene.objects.filter((item) => (solo ? !solo.has(item.id)
     // v186 (the user: «choosing the ground floor it still shows both»): a storey chosen shows that storey alone, the ones under it put away too
-    : (state.levelFilter !== 'all' && (item.level || 0) !== state.levelFilter) || (item.room && state.hiddenRooms.has(item.room)))).map((item) => item.id);
+    : (state.levelFilter !== 'all' && (item.level || 0) !== state.levelFilter && !(state.withBelow && (item.level || 0) < state.levelFilter))
+      || (item.room && state.hiddenRooms.has(item.room)) || (state.noCeilings && overhead(item)))).map((item) => item.id);
   stage.setEditorHidden(ids);
 }
 
@@ -712,7 +749,13 @@ function renderOutliner() {
     h('select', {'aria-label': t('Storey'), onchange: (event) => { state.levelFilter = event.target.value === 'all' ? 'all' : Number(event.target.value); renderPanels(); }},
       h('option', {value: 'all', selected: state.levelFilter === 'all'}, t('All floors')),
       levels.map((level) => h('option', {value: level.id, selected: state.levelFilter === level.id}, levelName(level)))),
-    h('button', {class: 'plain small', title: t('Add a floor 3 m above the top one'), onclick: addLevel}, t('+ Floor'))));
+    h('button', {class: 'plain small', title: t('Add a floor 3 m above the top one'), onclick: addLevel}, t('+ Floor')),
+    // v265: the whole storey moved or scaled; and the house seen inside (the storeys under the chosen one, no ceilings)
+    state.levelFilter !== 'all' ? h('button', {class: 'plain small', title: t('Move or scale everything on this storey together'), onclick: () => storeyMoveDialog(state.levelFilter)}, t('Move the storey…')) : null,
+    levels.length > 1 && state.levelFilter !== 'all' ? h('label', {class: 'check small', title: t('The storeys under this one too, as a doll\'s house: this one is seen from above, with no ceiling')},
+      h('input', {type: 'checkbox', checked: Boolean(state.withBelow), onchange: (event) => { state.withBelow = event.target.checked; applyEditorHidden(); }}), ' ', t('With the ones below')) : null,
+    h('label', {class: 'check small', title: t('Takes away the ceilings, the roofs and the floors of the storeys above another, to see inside from the free view')},
+      h('input', {type: 'checkbox', checked: Boolean(state.noCeilings), onchange: (event) => { state.noCeilings = event.target.checked; applyEditorHidden(); }}), ' ', t('No ceilings'))));
   if (state.soloRoom) host.append(h('div', {class: 'solo-bar'}, h('span', {}, t('Only {room}', {room: state.soloRoom})),
     h('button', {class: 'plain small', onclick: () => soloRoom('')}, t('Show everything'))));
   const row = (item) => {

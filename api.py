@@ -657,6 +657,14 @@ def create_app(service) -> FastAPI:
         except KeyError as error:
             raise HTTPException(404, str(error)) from error
 
+    @app.post("/api/scenes/{scene_id}/storey-move")
+    def storey_move(scene_id: str, level: int = Form(...), dx: float = Form(0.0), dy: float = Form(0.0), dz: float = Form(0.0), scale: float = Form(1.0)):
+        """v265: a whole storey moved and scaled together."""
+        try:
+            return service.move_storey(scene_id, level, dx, dy, dz, scale)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
     @app.post("/api/scenes/{scene_id}/house-tour")
     def house_tour(scene_id: str, level: int | None = None):
         """v251: a camera in each room, in the order of a walk through the house."""

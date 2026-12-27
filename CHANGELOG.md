@@ -1,5 +1,9 @@
 # Previs 3D: versions / versions
 
+## v265
+- **Moure o escalar una planta sencera.** Tria la planta al selector de plantes (a dalt de la llista d'objectes) i prem **«Mou la planta…»**: a la dreta/esquerra, endavant/endarrere, amunt/avall (en metres) i l'escala (%). Tot el que hi ha es mou alhora: parets, terres, portes, finestres, mobles i persones. L'escala estira les parets i els terres en planta (no l'alçada de les parets, ni la mida dels mobles, que només es mouen). Si la planta és de parets dibuixades, els mobles que hi posis després a partir del plànol aniran al seu lloc nou.
+- **Veure l'interior des de la vista lliure.** Al mateix lloc: **«Sense sostres»** treu els sostres, les teulades i els terres de les plantes que en tenen una a sota; i, amb una planta triada, **«Amb les de sota»** mostra també les plantes de sota, com una casa de nines (la triada es veu des de dalt, sense sostre).
+
 ## v264
 - **Després de posar els mobles, tornes a les plantes.** Quan premies «Posa els mobles», la finestra es tancava i no hi havia manera de continuar amb l'altra planta. Ara, en una casa feta amb parets dibuixades, després de posar els mobles es torna a obrir «Parets dibuixades al plànol» amb totes les plantes fetes (amb la ✓ a les que ja tenen mobles) i la planta següent ja triada: tries el plànol de la planta de dalt i continues, i així fins a l'última.
 

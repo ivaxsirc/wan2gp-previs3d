@@ -8310,6 +8310,61 @@ class PrevisService:
 
     # v195: the furniture marked on the plan's Photoshop file (or proposed by Deepy and put right there) ---------------------------------
 
+    def move_storey(self, scene_id: str, level: int, dx: float = 0.0, dy: float = 0.0, dz: float = 0.0, scale: float = 1.0) -> dict[str, Any]:
+        """v265 (the user: «how do I select the whole storey and scale it, or move it right, left or up?»): everything on a storey moved
+        and scaled together: its walls, floors, doors, windows, furniture and people. The scale is across (not the height: the walls
+        keep their height and the furniture its own), about the storey's drawing (or the middle of what is on it); up and down, the
+        storey's own height too. Its walls' record follows, so its furniture put in later lands in its place."""
+        scale = max(0.2, min(5.0, float(scale or 1.0)))
+        scene = self.store.get(scene_id)
+        on = [item for item in scene["objects"] if int(item.get("level") or 0) == int(level)]
+        if not on:
+            raise ValueError("There is nothing on this storey.")
+        path = self.store.folder(scene_id) / "drawn" / f"level_{int(level)}.json"
+        record = None
+        if path.is_file():
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                record = None
+        if record is not None:  # the drawing's middle, where it was put
+            cx, cz = (float(value) for value in (record.get("offset") or [0.0, 0.0]))
+        else:
+            xs = [float(item["position"][0]) for item in on]
+            zs = [float(item["position"][2]) for item in on]
+            cx, cz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
+        ids = {item["id"] for item in on}
+        moved = []
+        for item in scene["objects"]:
+            if item["id"] not in ids:
+                moved.append(item)
+                continue
+            x, y, z = (float(value) for value in item["position"])
+            change = {**item, "position": [round(cx + (x - cx) * scale + dx, 4), round(y + dy, 4), round(cz + (z - cz) * scale + dz, 4)]}
+            # walls, floors and openings stretch with the storey; furniture and people only move (a bed stays a bed's size)
+            built = item.get("type") in ("wall", "plane") or item.get("shape") in ("door", "window") or any(
+                item.get(key) is not None for key in ("drawn_walls", "spec_wall", "house_part", "plan_stairs", "plan_landing", "gap_fill"))
+            if built and scale != 1.0 and isinstance(item.get("size"), dict):
+                size = dict(item["size"])
+                thin = {"w": float(size.get("w") or 0), "d": float(size.get("d") or 0)}
+                for key in ("w", "d"):
+                    if item.get("type") == "wall" and thin[key] <= 0.4:  # a wall keeps its thickness
+                        continue
+                    size[key] = round(thin[key] * scale, 4)
+                change["size"] = size
+            moved.append(change)
+        levels = [dict(entry) for entry in scene.get("levels") or []]
+        if dy:
+            for entry in levels:
+                if int(entry.get("id") or 0) == int(level):
+                    entry["elevation"] = round(float(entry.get("elevation") or 0) + dy, 3)
+        saved = self.store.save(scene_id, {**scene, "objects": moved, "levels": levels or scene.get("levels")}, author="storey")
+        if record is not None:
+            record["offset"] = [round(cx + dx, 4), round(cz + dz, 4)]
+            record["metres_per_pixel"] = float(record.get("metres_per_pixel") or 0) * scale
+            path.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+        return {"revision": saved["revision"], "moved": len(ids), "level": int(level)}
+
     def _storey_record(self, scene_id: str, level: int) -> dict[str, Any]:
         record = self.store.folder(scene_id) / "drawn" / f"level_{int(level)}.json"
         if not record.exists():

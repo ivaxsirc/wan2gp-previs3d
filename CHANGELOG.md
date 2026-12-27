@@ -1,5 +1,8 @@
 # Previs 3D: versions / versions
 
+## v274
+- **El vídeo del gir ja no tria un model que no tens.** «auto» agafava «MiniMax H3 Ref2VA Pruned Singularity v1.3» (va abans per ordre alfabètic), que és a la llista però no té el fitxer descarregat ni cap adreça per baixar-lo, i WanGP fallava. Ara: primer FastH3 Omni (`minimax_h3_fasth3_omni`), després qualsevol altre Ref2VA; dins de cada grup, el que ja té els pesos a ckpts abans que el que s'ha de baixar, i mai un sense fitxer ni adreça. La versió NVFP4 queda fora (no va a la RTX 4090).
+
 ## v273
 - **La idea d'OpenPersonGS per a edificis.** A «Escaneja un lloc», nou apartat «Només tens una foto d'un edifici?»: el model de vídeo del gir (FastH3 Omni Ref2VA, el de Models) mou la càmera al voltant de la casa de la foto i el vídeo es posa sol a «Fotos o vídeo», a punt per a LingBot o WorldMirror. Dues càmeres: un quart de volta a cada costat (només el que es veu a la foto, més fidel) o una volta sencera (els laterals i el darrere s'inventen). Vídeo apaïsat (1280×720 o 1920×1080), 175 fotogrames, i sis fotogrames de mostra per comprovar que la casa no canvia de forma.
 

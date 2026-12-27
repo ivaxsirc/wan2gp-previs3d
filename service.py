@@ -5569,6 +5569,32 @@ class PrevisService:
                 break
         return found
 
+    def _model_ready(self, kind: str) -> int:
+        """v274: 2 if the model's weights are already in ckpts/, 1 if WanGP can download them (a URL), 0 if neither (a model listed
+        whose file is not there and cannot be fetched: «was not found locally and no URL was provided»)."""
+        here = Path(__file__).resolve()
+        for root in here.parents[:4]:
+            for folder in (root / "defaults", root / "finetunes"):
+                path = folder / f"{kind}.json"
+                if not path.is_file():
+                    continue
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    return 1
+                model = data.get("model") if isinstance(data.get("model"), dict) else data
+                urls = model.get("URLs")
+                if isinstance(urls, str):  # the weights of another model type
+                    return self._model_ready(urls) if urls != kind else 1
+                urls = [str(url) for url in (urls or []) if url]
+                if not urls:
+                    return 1
+                ckpts = root / "ckpts"
+                if any((ckpts / Path(url.replace("\\", "/")).name).is_file() or Path(url).is_file() for url in urls):
+                    return 2
+                return 1 if any(url.lower().startswith("http") for url in urls) else 0
+        return 1
+
     def _turnaround_model(self, wanted: str) -> str:
         """The video model for the turnaround: the one named in Models (by its type or by the name WanGP shows), else FastH3 Omni Ref2VA
         (8 steps: the user's choice, fast and good at 720p and 1080p), else MiniMax H3 Ref2VA, else the first H3 video model known."""
@@ -5579,11 +5605,19 @@ class PrevisService:
                 if fold(wanted) in (fold(kind), fold(name)):
                     return kind
             return wanted
-        for words in (("fasth3", "omni", "ref2va"), ("fasth3", "ref2va"), ("h3", "ref2va"), ("fasth3", "omni")):
+        # v274: FastH3 Omni before any other Ref2VA (a «Singularity» finetune was taken first), and a model with its weights at hand
+        # before one to download; one whose weights are missing with no URL is never taken
+        ready = {}
+        for words in (("fasth3", "omni", "ref2va"), ("fasth3", "omni"), ("fasth3", "ref2va"), ("h3", "ref2va")):
+            found = []
             for kind, name in models:
                 text = fold(f"{kind} {name}")
-                if all(word in text for word in words) and "image" not in text:
-                    return kind
+                if all(word in text for word in words) and "image" not in text and "nvfp4" not in text:
+                    ready.setdefault(kind, self._model_ready(kind))
+                    if ready[kind]:
+                        found.append(kind)
+            if found:
+                return max(found, key=lambda kind: (ready[kind], -len(kind)))
         known = [name for name in self.TURNAROUND_MODELS if self._has_model(name)]
         if not known and any(self._has_model(name) is False for name in self.TURNAROUND_MODELS):
             raise RuntimeError("This WanGP has no MiniMax H3 video model: update WanGP, or write the model's name in Models → «Turnaround video model».")

@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '293';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '294';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -1389,6 +1389,32 @@ function renderScanMeshFields(panel, item) {
     } catch (error) { splitNote.textContent = ''; fail(error); }
     splitButton.disabled = false;
   }}, t('Split it into objects'));
+  // v294: the scan at its real size (people standing in it at theirs): MoGe-2 on its first photo, or its height said
+  if (item.mesh_cameras && (item.sources || []).length) {
+    const realHeight = h('input', {type: 'number', class: 'field', min: 0.5, max: 200, step: 0.1, placeholder: t('e.g. 7.2'), style: 'width:90px'});
+    const scaleNote = h('span', {class: 'note'});
+    const toScale = (height) => async (event) => {
+      event.target.disabled = true;
+      scaleNote.textContent = height ? '' : t('MoGe-2 is reading the photo in metres…');
+      try {
+        await save();
+        const job = await api.scanToScale(state.scene.id, item.id, height || 0);
+        state.jobs.push(job); renderJobs(); pollJobs();
+        const done = await waitForJob(job.id);
+        if (done.status !== 'done') throw new Error(done.error || t('The scan could not be put to scale.'));
+        adoptServerScene(done.result.scene);
+        scaleNote.textContent = '';
+        toast(t('The scan is ×{factor} now: {height} m tall. Its photo cameras still match. Put the people again if they were placed before.', {factor: done.result.factor, height: done.result.height}));
+      } catch (error) { scaleNote.textContent = ''; fail(error); }
+      event.target.disabled = false;
+    };
+    panel.append(h('div', {class: 'section'},
+      h('h4', {}, t('Real size')),
+      h('p', {class: 'note'}, t('Now {height} m tall. A scan is made at no real size: if people look too big or too small in it, put it to scale.', {height: round(Number(item.size?.h) || 0, 2)})),
+      h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: toScale(0)}, t('To real scale with MoGe-2')), scaleNote),
+      h('div', {class: 'actions', style: 'align-items:center'}, h('span', {}, t('Or its real height (m)')), realHeight,
+        h('button', {class: 'plain', onclick: (event) => { const value = Number(realHeight.value); if (!(value > 0)) { toast(t('Write the height in metres.'), 'error'); return; } toScale(value)(event); }}, t('Apply')))));
+  }
   // v287: a camera where each of the scan's photos was taken, the photo as its frames' background
   if (item.mesh_cameras && (item.sources || []).length) {
     const ticks = item.sources.map((source, index) => ({source, box: h('input', {type: 'checkbox', checked: index === 0})}));

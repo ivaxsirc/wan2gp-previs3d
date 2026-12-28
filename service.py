@@ -6942,6 +6942,120 @@ class PrevisService:
         print(f"[Previs 3D] Cameras from the scan's photos: {', '.join(camera['name'] for camera in made)}")
         return {"cameras": [camera["id"] for camera in made], "scene": saved}
 
+    def _scan_frame(self, scene: dict[str, Any], item: dict[str, Any]):
+        """v294: a Grog3D scan's placement in the set (base, scale, turn, origin) and its photo cameras as they stand now."""
+        from .scansplit import _turn
+        low, high = (np.array(corner, dtype=float) for corner in (item.get("scan_bounds") or [[0, 0, 0], [1, 1, 1]]))
+        extent = np.maximum(high - low, 1e-6)
+        size = item.get("size") or {}
+        wanted = np.array([float(size.get("w") or extent[0]), float(size.get("h") or extent[1]), float(size.get("d") or extent[2])])
+        scale = float(np.min(wanted / extent))
+        base = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
+        turn = _turn([float(value) for value in (item.get("rotation") or [0, 0, 0])[:3]])
+        origin = np.array([float(value) for value in (item.get("position") or [0, 0, 0])[:3]])
+        return base, scale, turn, origin
+
+    def scan_to_scale(self, scene_id: str, object_id: str, height: float = 0.0) -> dict[str, Any]:
+        """v294 (the user: «a woman swimming in the pool comes out a giant: it does not keep the person's size against the photo»): a Grog3D
+        scan is made at no real size, and its placement guesses one. Here MoGe-2 reads the scan's first photo in metres; the distance of
+        each spot of the photo from its camera, in metres, against the scan's own distance there, gives the scale. Or `height`: the scan's
+        real height in metres, said by the user. Every piece of the scan and every camera of its photos is scaled about the first photo's
+        camera (so the photos still match), then all moved up or down so that the ground is at the floor again."""
+        scene = self.store.get(scene_id)
+        item = next((entry for entry in scene["objects"] if entry["id"] == object_id), None)
+        if item is None or not item.get("scan_mesh") or not item.get("mesh_cameras") or not item.get("sources"):
+            raise ValueError("Choose a Grog3D scan made with version 281 or later (it keeps its cameras).")
+        folder = self.store.folder(scene_id)
+
+        def work(job: Job) -> dict[str, Any]:
+            from PIL import Image, ImageOps
+            from . import facadedepth
+            from .photoproject import _mesh_with_texture, _parts
+            base, scale, turn, origin = self._scan_frame(scene, item)
+            data = json.loads((folder / item["mesh_cameras"]).read_text(encoding="utf-8"))
+            pose = next((entry for entry in data.get("cameras") or [] if entry.get("source") == "photo 1"), None)
+            photo_entry = next((entry for entry in item["sources"] if entry.get("name") == "photo 1"), None)
+            if pose is None or photo_entry is None:
+                raise RuntimeError("The scan's first photo or its camera is missing.")
+            matrix = np.array(pose["camera_to_world"], dtype=float)
+            eye = origin + turn @ ((matrix[:3, 3] - base) * scale)  # the first photo's camera in the set
+            if height and height > 0:
+                factor = float(height) / max(1e-6, float((item.get("size") or {}).get("h") or 1.0))
+                how = f"its height said: {height:.2f} m"
+            else:
+                if self._has_model("moge2") is False:
+                    raise RuntimeError("MoGe-2 is not in this WanGP: write the scan's real height instead.")
+                with Image.open(folder / photo_entry["path"]) as opened:
+                    rgb = np.asarray(ImageOps.exif_transpose(opened).convert("RGB"))
+                job.update(text="MoGe-2 reads the first photo in metres", progress=0.1)
+                files = self._generate(job, {"model_type": "moge2", "prompt": "scale", "image_refs": [str(rgb_copy(folder / photo_entry["path"]))],
+                                             "video_prompt_type": "I"}, 0.1, 0.7)
+                plys = [path for path in files if path.suffix.lower() == ".ply"]
+                if not plys:
+                    raise RuntimeError("MoGe-2 gave no points.")
+                points_file = next(iter(sorted(plys[0].parent.glob(f"{plys[0].stem}*points*.ply"))), plys[0])
+                points, shades = facadedepth.read_ply(points_file)
+                camera = facadedepth.fit_camera(points, shades, rgb)
+                cells = 160
+                grid = facadedepth.point_grid(points, camera, rgb.shape[1], rgb.shape[0], cells)
+                rows = grid.shape[0]
+                real = np.linalg.norm(grid, axis=2)  # metres from the camera, NaN where nothing
+                # the scan's own distance from the same camera at each cell: its vertices as the set shows them, the nearest per cell
+                job.update(text="Comparing with the scan", progress=0.75)
+                document, binary = _parts(folder / item["src"])
+                found = _mesh_with_texture(document, binary)
+                if found is None:
+                    raise RuntimeError("The scan has no mesh.")
+                vertices = found[0]
+                world = origin + ((vertices - base) * scale) @ turn.T
+                rotation = turn @ matrix[:3, :3]
+                local = (world - eye) @ rotation  # camera axes (glTF: x right, y up, looking down -z)
+                depth = -local[:, 2]
+                k = np.array(pose["intrinsics"], dtype=float)
+                ahead = depth > 1e-6
+                px = (k[0, 0] * local[ahead, 0] / depth[ahead] + k[0, 2]) / float(pose["width"])
+                py = (k[1, 1] * -local[ahead, 1] / depth[ahead] + k[1, 2]) / float(pose["height"])
+                distance = np.linalg.norm(local[ahead], axis=1)
+                inside = (px >= 0) & (px < 1) & (py >= 0) & (py < 1)
+                cols_i, rows_i = (px[inside] * cells).astype(int), (py[inside] * rows).astype(int)
+                mine = np.full(rows * cells, np.inf)
+                np.minimum.at(mine, rows_i * cells + cols_i, distance[inside])
+                mine = mine.reshape(rows, cells)
+                both = np.isfinite(real) & np.isfinite(mine) & (mine > 1e-6)
+                if both.sum() < 100:
+                    raise RuntimeError("The photo and the scan overlap too little to compare their sizes: write the scan's real height instead.")
+                ratios = real[both] / mine[both]
+                factor = float(np.median(ratios))
+                spread = float(np.percentile(ratios, 75) / max(1e-9, np.percentile(ratios, 25)))
+                how = f"MoGe-2, {int(both.sum())} spots of the photo (spread ×{spread:.2f})"
+            if not (0.05 < factor < 20):
+                raise RuntimeError(f"The scale found (×{factor:.2f}) is not believable: write the scan's real height instead.")
+            # every piece of the scan (and its split pieces) and the cameras of its photos, scaled about the first photo's camera
+            current = self.store.get(scene_id)
+            group = [entry for entry in current["objects"] if entry.get("mesh_cameras") == item["mesh_cameras"]]
+            names = {str(entry.get("name") or "") for entry in group} | {str(item.get("name") or "")}
+            # the set's floor (height 0, where people stand) stays where it is: not the scan's lowest point (a pool's bottom)
+            ground_before = 0.0
+            ground_after = eye[1] + factor * (ground_before - eye[1])
+            lift = ground_before - ground_after
+            moved = lambda point: (eye + factor * (np.array(point, dtype=float) - eye) + np.array([0.0, lift, 0.0])).round(4).tolist()
+            changes = []
+            for entry in group:
+                size = entry.get("size") or {}
+                changes.append({"id": entry["id"], "position": moved(entry["position"]),
+                                "size": {key: round(float(value) * factor, 4) for key, value in size.items()}})
+            self.store.patch_objects(scene_id, changes, author="scale")
+            current = self.store.get(scene_id)
+            for camera in current["cameras"]:
+                if camera.get("plate_background") and any(str(camera.get("name") or "").startswith(f"{name}:") for name in names if name):
+                    camera["position"], camera["target"] = moved(camera["position"]), moved(camera["target"])
+            saved = self.store.save(scene_id, current, author="scale")
+            tall = float((item.get("size") or {}).get("h") or 0) * factor
+            print(f"[Previs 3D] Scan to scale: ×{factor:.3f} ({how}); now {tall:.2f} m tall")
+            return {"factor": round(factor, 4), "height": round(tall, 2), "how": how, "scene": saved}
+
+        return self._start("look", scene_id, f"To scale: {item.get('name') or 'scan'}", work)
+
     def sharpen_plate(self, scene_id: str, camera_id: str, factor: int = 2, creativity: int = 2, method: str = "imagesr") -> dict[str, Any]:
         """v287: a camera's background picture made sharper (ImageSR 2.0 Flash ×1) or larger (×2, ×4), to look at it closer."""
         scene = self.store.get(scene_id)

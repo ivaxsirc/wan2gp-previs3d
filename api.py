@@ -475,6 +475,14 @@ def create_app(service) -> FastAPI:
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
 
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/to-scale")
+    def scan_to_scale(scene_id: str, object_id: str, height: float = Form(0.0)):
+        """v294: a Grog3D scan at its real size (MoGe-2 on its first photo, or its real height)."""
+        try:
+            return service.scan_to_scale(scene_id, object_id, max(0.0, height))
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/photo-cameras")
     def photo_cameras(scene_id: str, object_id: str, photos: str = Form("")):
         """v287: cameras where the scan's photos were taken, each photo as its frames' background."""

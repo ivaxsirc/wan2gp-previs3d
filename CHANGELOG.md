@@ -1,5 +1,12 @@
 # Previs 3D: versions / versions
 
+## v294
+- **L'escaneig a mida real, perquè les persones no surtin gegants.** Un escaneig de Grog3D no surt a mida real (es fa dins d'un cub i en col·locar-lo se n'endevina la mida); les persones sí que fan 1,70 m. A l'inspector de l'escaneig, «Mida real» diu quants metres fa ara i:
+  - «A escala real amb MoGe-2»: MoGe-2 llegeix la primera foto en metres, i la distància real de cada punt de la foto a la càmera, comparada amb la de l'escaneig des de la mateixa càmera, en dona l'escala (la mediana de milers de punts).
+  - «O la seva alçada real (m)»: si saps quant fa (la casa, 7,2 m), l'escrius i «Aplica».
+  - Totes les peces de l'escaneig (també les separades) i les càmeres de les seves fotos s'escalen al voltant de la càmera de la primera foto, de manera que les fotos de fons continuen coincidint; el terra del plató (on es posen les persones) es queda a l'altura 0.
+- Provat amb una escena de mides conegudes: el quadrat que és a 4 m de la càmera queda a 3,999 m, i les càmeres de les fotos coincideixen amb 0,1 mm.
+
 ## v293
 - **WinkyUpscaler 2: ampliar sense inventar.** Un model petit (39 MB, de Luca Castelli, Apache-2.0) que amplia ×2 o ×4 de manera fidel: més nítid que una ampliació normal, sense afegir detall inventat (l'ImageSR, que sí n'afegeix, es queda per afinar). Es baixa a Models → «Ampliar sense inventar» (es comprova la suma SHA-256). Funciona amb el PyTorch de WanGP, per trossos (una foto gran hi cap).
   - **Càmera amb foto de fons:** «Més gran ×2, fidel» i «×4, fidel», per apropar-s'hi sense perdre nitidesa.

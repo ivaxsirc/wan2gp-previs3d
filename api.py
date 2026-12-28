@@ -245,6 +245,12 @@ def create_app(service) -> FastAPI:
             raise HTTPException(404)
         return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
+    @app.get("/api/guide")
+    def guide(language: str = "ca"):
+        # v297: the user's guide, GUIA.md (Catalan) or GUIDE.md (English), shown by the «Guia» button
+        path = WEB.parent / ("GUIA.md" if language == "ca" else "GUIDE.md")
+        return {"text": path.read_text(encoding="utf-8") if path.is_file() else ""}
+
     @app.get("/api/status")
     def status():
         return service.status()
@@ -466,6 +472,14 @@ def create_app(service) -> FastAPI:
         except ValueError:
             chosen = {}
         return service.reconstruct(scene_id, pictures, video, model, name, size, chosen if isinstance(chosen, dict) else {})
+
+    @app.post("/api/scenes/{scene_id}/pose-from-words")
+    def pose_from_words(scene_id: str, text: str = Form(""), body: str = Form("woman")):
+        """v296: any pose a sentence describes (a picture drawn, then read by SAM 3D Body)."""
+        try:
+            return service.pose_from_words(scene_id, text, body)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
 
     @app.post("/api/scenes/{scene_id}/place-in-photo")
     def place_in_photo(scene_id: str, picture: str = Form(...), text: str = Form("")):

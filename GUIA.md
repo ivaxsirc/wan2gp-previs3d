@@ -1,0 +1,254 @@
+# Previs 3D — Guia
+
+*[English version: GUIDE.md](GUIDE.md)*
+
+Previs 3D és un **plató de cinema virtual** dins de WanGP. Hi muntes un lloc en 3D, hi poses persones i objectes, enquadres cada pla
+amb una càmera i converteixes cada fotograma en una **imatge realista** que respecta on és cada cosa. Aquestes imatges serveixen
+com a fotograma d'inici o de final d'un vídeo, o es poden enviar a Showrunner.
+
+És un projecte personal i no comercial, i encara està en proves: hi pot haver errors. Quan alguna cosa falli, mira l'apartat
+[Si alguna cosa falla](#11-si-alguna-cosa-falla).
+
+**Índex**
+
+1. [Instal·lació](#1-installació)
+2. [La pantalla i les tecles](#2-la-pantalla-i-les-tecles)
+3. [El primer plató en cinc minuts](#3-el-primer-plató-en-cinc-minuts)
+4. [Muntar el lloc](#4-muntar-el-lloc)
+5. [Escanejar un lloc real](#5-escanejar-un-lloc-real)
+6. [Persones](#6-persones)
+7. [Càmeres i fotogrames](#7-càmeres-i-fotogrames)
+8. [La imatge realista](#8-la-imatge-realista)
+9. [Models](#9-models)
+10. [Showrunner i Deepy](#10-showrunner-i-deepy)
+11. [Si alguna cosa falla](#11-si-alguna-cosa-falla)
+12. [Llicències i crèdits](#12-llicències-i-crèdits)
+
+---
+
+## 1. Instal·lació
+
+**Des de WanGP (la manera fàcil):**
+
+1. A WanGP, obre la pestanya **Plugins**.
+2. A **Install New Plugin**, enganxa aquesta adreça i prem **Download and Install Plugin**:
+   `https://github.com/ivaxsirc/wan2gp-previs3d`
+3. Marca **Previs 3D** a la llista de plugins i prem **Save Settings**.
+4. Reinicia WanGP. Apareix la pestanya **Previs 3D**.
+
+**A mà, des d'un zip:**
+
+1. Descomprimeix el zip i copia la carpeta `wan2gp-previs3d` dins de la carpeta `plugins` de WanGP
+   (amb Pinokio: `pinokio\api\wan2gp.git\app\plugins`).
+2. Reinicia WanGP. Si no apareix la pestanya, activa'l a **Plugins** com a dalt.
+3. Per actualitzar-lo, substitueix la carpeta per la nova i torna a reiniciar WanGP.
+
+**A tenir en compte:**
+
+- Les eines més noves necessiten **WanGP 24** o posterior. La resta funciona amb versions anteriors.
+- La primera vegada que facis servir un model, WanGP el descarrega: aquella primera vegada triga més.
+- No cal Blender ni cap altre programa.
+
+## 2. La pantalla i les tecles
+
+- **A dalt**: **Els teus platós** (obrir, crear o canviar de plató), la frase **Descriu el plató** amb el botó **Munta**,
+  **Persones** (el repartiment amb fotos), l'idioma **CA / EN** i **Models**.
+- **Panell esquerre**: tot el que pots afegir (formes, figures, càmeres, cases, habitacions, escanejos…) i, a sota, la llista
+  de tot el que hi ha al plató.
+- **Al mig**: el plató en 3D. Arrossega per mirar al voltant; amb la roda del ratolí t'hi apropes.
+- **Panell dret**: les opcions del que tens seleccionat.
+- **A baix**: els fotogrames capturats i les feines que s'estan fent.
+
+| Tecla | Què fa |
+|---|---|
+| **W** / **E** / **R** | Moure / girar / escalar el que tens seleccionat |
+| **P** | Posar articulacions: clica una part del cos (l'avantbraç → el colze, la cuixa → el maluc…) i gira-la |
+| **M** | Mesurar entre dos punts |
+| **F** | Centrar la vista en el que tens seleccionat |
+| **C** | Mirar per la càmera (i tornar a la vista lliure) |
+| **Espai** | Capturar el fotograma |
+| **Ctrl+Z** / **Ctrl+Y** | Desfer / refer |
+| **Ctrl+D** | Duplicar |
+| **Esc** | Deixar el que estàs fent (un clic pendent, una mesura…) |
+
+## 3. El primer plató en cinc minuts
+
+1. **Els teus platós → nou plató.**
+2. A **Descriu el plató**, escriu el lloc, qui hi ha, on són i què fan. Per exemple:
+   *«Una cuina petita amb una taula al mig; una dona asseguda a la taula llegint i un home dret a la finestra.»*
+3. Prem **Munta**. Deepy hi posa les parets, els mobles, les figures i una càmera, en metres.
+   Amb **Fer models** marcat, els mobles es fan com a models 3D de debò (triga més); sense, són formes senzilles.
+4. Prem **C** per mirar per la càmera, ajusta-la i prem **Espai** per capturar el fotograma.
+5. Obre el fotograma a baix i prem **Fes-lo realista**.
+
+Tot el que surt de Deepy es pot moure, canviar o esborrar després.
+
+## 4. Muntar el lloc
+
+### Formes i objectes
+
+- **Caixa, Paret, Terra, Columna, Esfera, Con, Escales**: formes simples per esbossar. Un cop afegides, canvia'n la mida a l'inspector.
+- **Objecte descrit**: escriu què és (un cotxe vermell, una estàtua, una barca) i es fa un model 3D.
+- **Importa un model (GLB, PLY)**: un model teu o un escaneig fet amb un altre programa.
+- **Marca'l a la foto**: qualsevol objecte agafa la forma d'una foto que li donis. Marques l'objecte a la foto amb un rectangle,
+  amb el contorn o escrivint-ne el nom. Un edifici, o qualsevol cosa de 6 m o més, es fa **com un lloc escanejat**.
+
+### Cases i habitacions
+
+- **Una casa a partir dels plànols**: puges els plànols i es fan les parets, portes, finestres, vidres i mobles.
+  - Si el plànol és dibuixat a mà, es redibuixa net abans de llegir-lo. Comprova les mides.
+  - Pots corregir l'estructura a Photoshop abans de construir-la: **Parets dibuixades al plànol (PSD)** (capa «Murs»)
+    i **Mobles del plànol (PSD)**.
+- **Una casa a partir d'una descripció**: la casa sencera a partir de paraules (habitacions, plantes, mides).
+- **Canvia-ho amb paraules**: «fes la cuina més gran», «posa una finestra a la paret del fons»…
+- **Façana des d'una foto (PSD)**: un costat de la casa tornat a fer amb les finestres i portes que es veuen a la foto
+  (capes «Façana» i «Finestres»).
+- **Una habitació a partir de fotos**: unes fotos d'una habitació real es converteixen en una habitació 3D,
+  amb els colors de les fotos.
+- **Mobles d'una foto**: una foto d'una habitació; cada moble surt com un objecte per separat, dret a terra i en metres.
+  A **Busca també** pots afegir coses que vulguis que trobi (hamaca, piano…), en català o en anglès.
+- **El plànol d'una casa a partir de fotos**, **Comprova la casa amb fotos**: per contrastar la casa 3D amb fotos reals.
+- **Recorregut per la casa**: una càmera a cada habitació, en l'ordre d'un passeig (vegeu l'apartat 7).
+
+### Plantes
+
+En una casa de diverses plantes pots triar quina es veu (**Planta**, **Totes les plantes**), treure els sostres per veure-hi a dins
+(**Sense sostres**), moure una planta sencera, afegir-ne una de nova (**+ Planta**) i **Uneix les plantes** si queda un forat entre elles.
+
+## 5. Escanejar un lloc real
+
+**Escaneja un lloc amb fotos o vídeo** converteix fotos o un vídeo d'un lloc real (una casa, un jardí, una piscina) en un model 3D.
+
+1. Puja les fotos o el vídeo. Per a una casa sencera, grava un sol vídeo continu caminant, passant per totes les habitacions.
+2. Tria el model. **Grog3D** és el que fa la malla més neta.
+   - **Escena**: *Una habitació o un objecte*, o *Un edifici o un lloc vist des de fora*.
+   - **Més detall**: més passos i textura de 4096 (triga més).
+   - **Posa els píxels de les fotos sobre la malla** (marcat per defecte): enganxa les fotos de debò sobre el model, molt més definit.
+   - **I abans, cada foto ×2, fidel (WinkyUpscaler)**: cada foto es fa el doble de gran sense inventar res, per a una textura més nítida.
+3. Si fas servir un vídeo, Previs en tria les fotos. Les pots revisar: **✕** esborra les repetides o borroses,
+   **Afegeix fotos** n'afegeix de teves i **Afegeix-ne més del vídeo** n'agafa més.
+
+**Només tens una foto d'un edifici?** Obre **Només tens una foto d'un edifici? Un model de vídeo li fa la volta**: un model de vídeo fa la volta a l'edifici
+(en arc o la volta sencera, a 720p o 1080p) i aquell vídeo es fa servir per escanejar. Si tanques la finestra mentre es fa, quan
+la tornis a obrir hi trobaràs les fotos.
+
+### Després d'escanejar
+
+Selecciona l'escaneig i, a l'inspector:
+
+- **Mida real**: **A escala real amb MoGe-2** mesura la foto en metres i posa l'escaneig a la seva mida. Si saps quant fa
+  alguna cosa, escriu-ho a **O la seva alçada real (m)**. El terra queda a terra.
+- **Les coses de l'escaneig → Separa'l en objectes**: cada moble o cosa que troba es converteix en un objecte separat, que pots
+  moure o treure. **Busca també** hi afegeix més coses per buscar. Si ja tenies imatges d'aquests objectes, es conserven.
+- **Fes les càmeres**: una càmera exactament on es va fer cada foto marcada, amb la foto de fons. Hi pots posar persones i
+  objectes 3D a sobre, acostar-te, afinar la foto i fer-la més realista.
+
+## 6. Persones
+
+### Afegir una persona
+
+- **Figura**: un maniquí articulat. A l'inspector en tries el cos (home, dona o infant), l'alçada i la postura.
+- **Una persona, descrita**: escriu qui és, què fa i on és. Per exemple:
+  - *«una nena de 6 anys asseguda al sofà»*
+  - *«una dona amb banyador nedant a la piscina»*
+  - *«un home recolzat a la barana amb un colze, mirant el mar»*
+
+  Després pots:
+  - prémer **Posa-la-hi** i deixar que la col·loqui ella: si dius on és (*a la vora dreta de la piscina*, *al fons*, *a la banda
+    de la finestra*), la busca a la foto de la càmera;
+  - o **Clica on al 3D…** i clicar el punt exacte. En una cadira, un sofà o un llit s'hi asseu o s'hi estira; a terra, s'hi queda dreta.
+
+  **Postura**: si la frase diu una postura de la llista (dreta, caminant, asseguda, estirada, nedant, agenollada, saludant…),
+  la figura la pren de seguida. Si és qualsevol altra (*fent una foto amb el mòbil*, *estirant-se després de córrer*…), amb
+  **Qualsevol altra postura, a partir de la frase** marcat la figura surt dreta i, uns segons després, agafa aquella postura:
+  Previs dibuixa una persona en aquella postura i en llegeix el cos. Si alguna articulació no queda bé, corregeix-la amb **P**.
+- **Gent d'una foto**: cada persona d'una foto es converteix en una figura, amb la seva postura i el seu lloc.
+
+### Opcions de la figura
+
+- **Postura**: la llista de postures, o **P** per moure cada articulació a mà. **Enlaire** l'aixeca de terra.
+- **Com a la foto…**: la figura copia la postura d'una persona d'una foto (braços, cames, esquena, cap i mans).
+- **Moviment d'un vídeo**: la figura es mou com la persona d'un vídeo curt; amb el lliscador tries quin moment es veu.
+- **Cos realista**: un cos humà de debò en lloc del maniquí, amb edat, pes, musculatura, roba, cabell i sabates.
+  La roba és orientativa: la imatge realista dibuixa la roba de debò a partir de la descripció i de la foto.
+- **Foto real**: una foto de la persona de debò. A la imatge realista aquella persona es dibuixa a partir de la foto (cara,
+  cabell, roba) amb la postura de la figura.
+- **Personatge 3D → Fes el personatge**: un personatge 3D fet a partir de fotos d'algú, posat sobre la figura.
+
+**Persones** (a dalt) és el repartiment: hi poses una foto de cada persona i Deepy dona a cada figura la foto que li toca.
+
+## 7. Càmeres i fotogrames
+
+1. **Càmera** afegeix una càmera on estàs mirant. Prem **C** per mirar-hi a través.
+2. A l'inspector hi ha l'**Objectiu** (en mm), la posició i cap on mira.
+3. **Imatge per calcar** (opcional): una imatge damunt la vista per fer coincidir el plató amb una foto real. No surt mai als fotogrames.
+4. Les càmeres fetes a partir de les fotos d'un escaneig poden fer servir la foto **de fons**: el que poses en 3D queda davant
+   de la foto, i allò que hi ha darrere de l'escaneig s'amaga. Pots acostar-t'hi (zoom) i afinar la foto.
+5. **Captura el fotograma** (**Espai**): desa el render de fang, el mapa de profunditat i on és cada persona.
+   Per a un pla amb moviment, captura l'inici, canvia les postures i captura el final.
+
+**Recorregut per la casa**: una càmera a cada habitació, entrant per la porta, i un fotograma de cadascuna. Fes realista el primer
+amb «El mateix per a totes les habitacions del recorregut» i després envia-ho tot a Showrunner.
+
+## 8. La imatge realista
+
+Obre un fotograma i prem **Fes-lo realista**.
+
+- **Model**: el que fa la imatge (Qwen Image 2.1, Qwen Image Edit 2511, H3-Image, P-H3-Image…).
+- **Imatges de referència**: fotos que diuen com ha de ser cada cosa. De cadascuna digues si és una **persona** (i quina figura),
+  el **lloc**, un **objecte** o un **estil**. Amb una foto del lloc real, pots triar si n'agafa només la llum i l'aspecte o també
+  el contingut.
+- **Respecta les posicions**: primer es dibuixa una foto sobre el mapa de profunditat, perquè les parets, els mobles i les persones
+  quedin al seu lloc. Va molt bé en plans tancats.
+- Les persones amb **foto real** es tornen a dibuixar a partir de la seva foto, amb la postura de la figura.
+
+Sobre una imatge realista:
+
+- **Fes-la més realista**: una passada més de llum, ombres i textures, sense moure res.
+  - **Conserva les persones tal com eren (la cara)**: les persones amb foto real es tornen a posar com eren abans,
+    perquè no se'n perdi la cara.
+  - El **LoRA Anything2Real** ajuda a fer-ho més fotogràfic (es baixa amb un botó, vegeu l'apartat 9).
+- **Revisa objecte per objecte**: tria la foto de cada objecte i fes-la servir com a referència perquè s'assembli al de debò.
+  Si busques «taula» i en surten tres, **Assigna-les totes** dona a cada objecte la seva.
+- **Afinar i ampliar**: **Només afina aquesta** (més nitidesa) o **Només amplia aquesta ×2/×4, fidel (WinkyUpscaler)**,
+  que fa la imatge més gran sense inventar res.
+- **Retoca-la a WanDini**: obre la imatge a WanDini (WanGP 24) per girar-hi un objecte en 3D o retocar-la.
+- **Fes una altra versió**, compara versions amb el lliscador, **Desa aquesta imatge** o **Desa tots els passos**.
+
+### Persones que no estan dretes
+
+Per a persones assegudes, estirades, nedant o amb una postura feta a mà, la imatge realista fa servir **PoseStudio** o **P-H3**,
+que segueixen la postura del maniquí. El **LoRA de PoseStudio** es baixa amb un botó, a la mateixa finestra o a **Models**.
+
+## 9. Models
+
+El botó **Models** (a dalt a la dreta) diu quins models es fan servir a cada cosa i quins tens. Alguns s'hi baixen amb un sol botó,
+i ja queden a la carpeta que toca de WanGP:
+
+- **LoRA Anything2Real**: imatges més fotogràfiques amb el Qwen Image Edit.
+- **LoRA de PoseStudio** i **AnyAngle**: persones a partir de la seva foto, en qualsevol postura.
+- **WinkyUpscaler 2** (Ampliar sense inventar): ×2 o ×4 fidel per a fotos de càmera, escanejos i imatges realistes.
+
+Els altres models (Grog3D, MoGe-2, SAM 3, SAM 3D Body, Qwen…) els descarrega WanGP la primera vegada que es fan servir.
+
+## 10. Showrunner i Deepy
+
+- Pots demanar a **Deepy** que munti un plató, hi posi persones, enquadri plans i torni les imatges realistes d'inici i de final.
+- **Envia** porta una imatge realista a un pla de Showrunner com a imatge d'inici o de final.
+- Previs pot llegir el guió 3D de Showrunner i muntar-ne el plató.
+
+## 11. Si alguna cosa falla
+
+- Copia del registre de WanGP les línies que tinguin `[Previs 3D]` i `Traceback`, i envia-les.
+- Si un model no hi és, **Models** et diu quin falta.
+- Consells:
+  - Descriu les persones amb la seva roba a la frase o a la foto real; un cos nu empeny la imatge cap a una persona nua.
+  - Posa una **foto real** a la figura quan vulguis una persona concreta: en manté la cara i la roba.
+  - Si una persona surt gegant o petita en un escaneig, posa primer l'escaneig a **Mida real**.
+  - Si una postura descrita surt estranya, descriu-la una mica més.
+
+## 12. Llicències i crèdits
+
+Previs 3D és un projecte personal i no comercial. Alguns models de WanGP que fa servir (SAM 3D, ActionMesh i altres) només es
+poden fer servir per a **ús no comercial**. El cos humà ve de MakeHuman / MPFB2 (CC0, domini públic). WinkyUpscaler 2 és de
+llicència Apache-2.0. Els detalls de cada model són al [README](README.md).

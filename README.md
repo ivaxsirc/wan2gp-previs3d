@@ -10,7 +10,8 @@
 > gent d'una foto, mobles d'una foto, moviment d'un vídeo, afinar amb ImageSR Flash, retocar a WanDini) necessiten **WanGP 24** o
 > posterior. És un projecte personal i no comercial, en proves: hi pot haver errors. ActionMesh V2, SAM 3D i altres models de WanGP
 > tenen llicències **només per a ús no comercial**. El cos humà ve de MakeHuman/MPFB2 (CC0).
-> **Tutorial pas a pas: [TUTORIAL.md](TUTORIAL.md).**
+> **Instal·lació:** WanGP → Plugins → Install New Plugin → `https://github.com/ivaxsirc/wan2gp-previs3d`.
+> **Guia pas a pas: [GUIA.md](GUIA.md)** (també dins de Previs, amb el botó **Guia**).
 
 Previs 3D munta un plató en clay gris a partir d'una descripció, te'l deixa editar en 3D i en captura fotogrames des de les
 càmeres de pla. Després converteix cada fotograma en una imatge realista amb H3-Image i l'envia a un pla de Showrunner com a
@@ -130,7 +131,8 @@ el de reconstrucció, el de l'estructura (Z-Image ControlNet) i el que fa realis
 > people from a photo, furniture from a photo, motion from a video, sharpening with ImageSR Flash, retouching in WanDini) need
 > **WanGP 24** or later. It is a personal, non-commercial project, still being tested: expect bugs. ActionMesh V2, SAM 3D and other
 > WanGP models are licensed for **non-commercial use only**. The human body comes from MakeHuman/MPFB2 (CC0).
-> **Step-by-step tutorial: [TUTORIAL.md](TUTORIAL.md).**
+> **Install:** WanGP → Plugins → Install New Plugin → `https://github.com/ivaxsirc/wan2gp-previs3d`.
+> **Step-by-step guide: [GUIDE.md](GUIDE.md)** (also inside Previs, with the **Guide** button).
 
 Previs 3D lays out a grey clay set from a description, lets you edit it in 3D and captures frames from its shot cameras. It then
 turns each frame into a realistic picture with H3-Image and sends it to a Showrunner shot as its start or end picture.

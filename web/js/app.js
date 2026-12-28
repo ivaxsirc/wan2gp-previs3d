@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '294';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '298';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -2007,13 +2007,96 @@ function openDialog(...content) {
 
 function closeDialog() { $('#dialog').close(); }
 
+// v297 (the user: «a guide-tutorial for the people who use Previs»): GUIA.md / GUIDE.md, the same text as on GitHub, shown here in the
+// chosen language. A small Markdown reader: headings, paragraphs, lists, tables, bold, italics, code and links (the index jumps inside it).
+const guideSlug = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');
+
+function guideInline(text) {
+  const escape = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return escape(text)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (all, label, href) => `<a href="${href.replace(/"/g, '')}">${label}</a>`);
+}
+
+function guideHtml(markdown) {
+  const lines = markdown.replace(/\r/g, '').split('\n');
+  const out = [];
+  let list = null, paragraph = [];
+  const flush = () => {
+    if (paragraph.length) { out.push(`<p>${guideInline(paragraph.join(' '))}</p>`); paragraph = []; }
+    if (list) { out.push(`</${list}>`); list = null; }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    if (heading) {
+      flush();
+      const level = Math.min(heading[1].length + 1, 5);
+      out.push(`<h${level} id="guide-${guideSlug(heading[2])}">${guideInline(heading[2])}</h${level}>`);
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      flush();
+      const rows = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+      i--;
+      const cells = (row) => row.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
+      const body = rows.filter((row, index) => !(index === 1 && /^[\s|:-]+$/.test(row)));
+      out.push('<table>' + body.map((row, index) => '<tr>' + cells(row).map((cell) =>
+        index === 0 ? `<th>${guideInline(cell)}</th>` : `<td>${guideInline(cell)}</td>`).join('') + '</tr>').join('') + '</table>');
+      continue;
+    }
+    if (/^---+\s*$/.test(line)) { flush(); continue; }  // each section has its own line above it
+    const item = line.match(/^(\s*)([-*]|\d+\.)\s+(.*)$/);
+    if (item) {
+      if (paragraph.length) { out.push(`<p>${guideInline(paragraph.join(' '))}</p>`); paragraph = []; }
+      const kind = /\d/.test(item[2]) ? 'ol' : 'ul';
+      const nested = item[1].length >= 2;
+      if (!nested && list !== kind) { if (list) out.push(`</${list}>`); out.push(`<${kind}>`); list = kind; }
+      let text = item[3];
+      while (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1]) && !/^\s*([-*]|\d+\.)\s/.test(lines[i + 1])) text += ' ' + lines[++i].trim();
+      out.push(`<li${nested ? ' class="nested"' : ''}>${guideInline(text)}</li>`);
+      continue;
+    }
+    if (!line.trim()) { flush(); continue; }
+    if (list) { out.push(`</${list}>`); list = null; }
+    paragraph.push(line.trim());
+  }
+  flush();
+  return out.join('\n');
+}
+
+async function guideDialog(language = LANGUAGE) {
+  if (typeof language !== 'string') language = LANGUAGE;  // a click event when opened by the button
+  let text = '';
+  try { text = (await api.guide(language)).text; } catch (error) { fail(error); return; }
+  if (!text) { toast(t('The guide is missing from the plugin folder.')); return; }
+  const body = h('div', {class: 'guide'});
+  body.innerHTML = guideHtml(text);
+  body.addEventListener('click', (event) => {
+    const link = event.target.closest('a');
+    if (!link) return;
+    const href = link.getAttribute('href') || '';
+    event.preventDefault();
+    if (href.startsWith('#')) body.querySelector(`#guide-${CSS.escape(decodeURIComponent(href.slice(1)))}`)?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    else if (/^https?:/.test(href)) window.open(href, '_blank', 'noopener');
+    else if (/GUIDE\.md$/.test(href)) guideDialog('en');
+    else if (/GUIA\.md$/.test(href)) guideDialog('ca');
+  });
+  openDialog(body, h('div', {class: 'buttons'}, h('button', {type: 'button', class: 'primary', onclick: closeDialog}, t('Close'))));
+}
+
 // v214 (the user: «a woman sitting on the desk's chair: I say where on the 3D mesh, and give her a real photo of the woman»): a person
 // said in words (who, doing what, where) or clicked onto the mesh: on a chair or a sofa she sits on its seat facing its front, on a bed she
 // lies on it, elsewhere she stands where the click was facing the camera. Her photo is kept with her and given to the realistic picture.
 const W = (words) => new RegExp(`(?<!\\p{L})(${words})(?!\\p{L})`, 'iu');  // whole words, accents included
 const PERSON_BODY = [[W('dona|senyora|noia|mujer|señora|chica|woman|lady|girl'), 'woman'], [W('nen|nena|infant|criatura|niño|niña|child|kid|boy'), 'child'],
   [W('home|senyor|noi|hombre|señor|chico|man|guy'), 'man']];
-const PERSON_POSE = [[W('asseguda|assegut|sentada|sentado|sitting|seated|sits'), 'sit'], [W('estirada|estirat|ajaguda|ajagut|dormint|tumbada|tumbado|acostada|acostado|lying|asleep'), 'lying'],
+const PERSON_POSE = [[W('nedant|nedar|neda|nada|nadando|nadar|swimming|swims|swim'), 'swim'],  // v295: before «in the pool» says anything
+  [W('surant|flotant|flotando|flota|floating|floats'), 'lying'],
+  [W('asseguda|assegut|sentada|sentado|sitting|seated|sits'), 'sit'], [W('estirada|estirat|ajaguda|ajagut|dormint|tumbada|tumbado|acostada|acostado|lying|asleep'), 'lying'],
   [W('caminant|caminando|walking'), 'walk'], [W('corrent|corriendo|running'), 'run'], [W('agenollada|agenollat|arrodillada|arrodillado|kneeling'), 'kneel'],
   [W('ajupida|ajupit|agachada|agachado|crouching'), 'crouch'], [W('saludant|saludando|waving'), 'wave'], [W('assenyalant|señalando|pointing'), 'point'],
   [W('braços creuats|braços plegats|brazos cruzados|arms crossed'), 'arms_crossed'], [W('dret|dreta|de peu|de pie|standing'), 'stand']];
@@ -2127,9 +2210,11 @@ function outfitFrom(text, body) {
 function personDialog() {
   const said = h('textarea', {class: 'field', style: 'min-height:56px', placeholder: t('E.g. a woman sitting on the desk chair; a man standing by the window; a child lying on the sofa')});
   const looks = h('textarea', {class: 'field', style: 'min-height:48px', placeholder: t('What the realistic picture should show: age, clothes, hair')});
-  let body = 'woman', pose = 'stand', photo = null;
+  let body = 'woman', pose = 'stand', photo = null, poseChosen = false;
   const bodyChips = h('div', {class: 'chips'});
-  const poseSelect = h('select', {onchange: () => { pose = poseSelect.value; }}, POSES.map((key) => h('option', {value: key}, POSE_LABELS[key])));
+  const poseSelect = h('select', {onchange: () => { pose = poseSelect.value; poseChosen = true; }}, POSES.map((key) => h('option', {value: key}, POSE_LABELS[key])));
+  // v296: a pose the list does not have, from the sentence itself (a person drawn in it, its pose read by SAM 3D Body)
+  const wordsPose = h('input', {type: 'checkbox', checked: true});
   const drawChips = () => bodyChips.replaceChildren(...BODIES.map((key) => h('button', {type: 'button', class: key === body ? 'on' : '', onclick: () => { body = key; drawChips(); }}, BODY_LABELS[key])));
   const photoInput = h('input', {type: 'file', accept: 'image/*', onchange: () => { photo = photoInput.files?.[0] || null; preview.src = photo ? URL.createObjectURL(photo) : ''; preview.hidden = !photo; }});
   const preview = h('img', {hidden: true, style: 'max-height:120px;border-radius:6px;margin-top:6px', alt: ''});
@@ -2173,6 +2258,23 @@ function personDialog() {
     const data = addObject('figure', extra);
     if (place.rotation) changeObject(data, {rotation: place.rotation});
     closeDialog();
+    // v296: no listed pose said, nor one chosen: the sentence's own pose, a few seconds later
+    const sentence = said.value.trim();
+    if (wordsPose.checked && sentence && !poseChosen && !PERSON_POSE.some(([pattern]) => pattern.test(sentence)) && !given?.pose) {
+      (async () => {
+        try {
+          toast(t('Working out the pose «{text}»: a few seconds (a picture drawn, its pose read).', {text: sentence.slice(0, 60)}));
+          const job = await api.poseFromWords(state.scene.id, sentence, grown);
+          state.jobs.push(job); renderJobs(); pollJobs();
+          const done = await waitForJob(job.id);
+          if (done.status !== 'done') throw new Error(done.error || t('The pose could not be worked out: pose her by hand (P).'));
+          const still = state.scene.objects.find((entry) => entry.id === data.id);
+          if (!still) return;
+          changeObject(still, {pose: 'stand', joints: done.result.joints});
+          toast(t('{name} takes the pose «{text}». Fix any joint by hand (P).', {name, text: sentence.slice(0, 60)}));
+        } catch (error) { fail(error); }
+      })();
+    }
     toast(place.pose === 'sit' ? t('Sitting on {what}. Move her with the arrows if needed; «Off the floor» raises or lowers her.', {what: target?.name || ''})
       : t('{name} is in the set.', {name}));
   };
@@ -2214,6 +2316,12 @@ function personDialog() {
       const given = {};
       const facing = middle && how !== 'inside' ? [middle.point[0] - at.point[0], middle.point[2] - at.point[2]] : null;
       if (facing && Math.hypot(...facing) > 0.05) given.rotation = [0, round(Math.atan2(facing[0], facing[1]) * 180 / Math.PI, 1), 0];
+      const inWater = pose === 'swim' || (pose === 'lying' && W('surant|flotant|flotando|flota|floating|floats|aigua|agua|water').test(said.value));
+      if (inWater && (how === 'inside' || clicked)) {  // v295: on the water, half under it, along the place's long side
+        const height = BODY_HEIGHTS[body] || 1.7;
+        given.lift = round(-(pose === 'swim' ? 0.14 : 0.1) * height / 1.7, 3);
+        delete given.rotation;
+      }
       if ((how === 'edge' || (clicked && how !== 'inside')) && pose === 'sit' && W('vora|vorera|borde|orilla|edge|banda|lado|side|peus|pies|feet|cames|piernas|legs').test(said.value)) {
         // sitting on the border: the hips at its height, a little back from it, the legs over it
         const height = BODY_HEIGHTS[body] || 1.7;
@@ -2258,6 +2366,8 @@ function personDialog() {
     body0 = openDialog(h('h3', {}, t('A person, described')),
       fieldRow(t('Who and how'), said, t('Who, doing what, where: the body and the pose are picked from it')),
       fieldRow(t('Body'), bodyChips), fieldRow(t('Pose'), poseSelect),
+      h('label', {class: 'check', title: t('When the sentence describes a pose the list does not have (leaning on the railing with one elbow, taking a photo with the phone…), a person is drawn in it and SAM 3D Body reads the pose: the figure takes it a few seconds later.')},
+        wordsPose, t('Any other pose, from the sentence')),
       fieldRow(t('Looks'), looks, t('In English is best')),
       fieldRow(t('Real photo of the person'), h('div', {}, photoInput, preview), t('Kept with her and given to the realistic picture as her face and clothes')),
       found,
@@ -7246,7 +7356,7 @@ function gazeWords(frame, figure) {
 }
 
 const POSE_WORDS = {stand: 'standing', walk: 'walking', run: 'running', guard: 'in a fighting guard', punch: 'throwing a punch', kick: 'kicking',
-  sit: 'sitting', crouch: 'crouching', kneel: 'kneeling', jump: 'jumping', lying: 'lying down', point: 'pointing', wave: 'waving',
+  sit: 'sitting', crouch: 'crouching', kneel: 'kneeling', jump: 'jumping', lying: 'lying down', swim: 'swimming', point: 'pointing', wave: 'waving',
   arms_crossed: 'with arms crossed', hands_up: 'with hands up', fall: 'falling'};
 
 // A figure as the prompts name it: its body, its pose and where it is in the frame ("the man sitting, in the centre, the further left of
@@ -8752,6 +8862,7 @@ async function boot() {
   window.addEventListener('resize', fit);
   $('#sets-button').addEventListener('click', showSets);
   $('#settings-button').addEventListener('click', settingsDialog);
+  $('#guide-button').addEventListener('click', guideDialog);
   $('#capture').addEventListener('click', captureFrame);
   // v96: it closes only on a click that both starts and ends outside it, on the dimmed backdrop. Selecting text in a field and letting go
   // past the dialog's edge (the user, choosing words to delete in «Make it more real») gave a click on the dialog itself and closed it.

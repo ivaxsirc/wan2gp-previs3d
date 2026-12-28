@@ -400,3 +400,19 @@ label.review-look.none.upload:hover { border-color: var(--tape); opacity: 1; }
 .house-review.plan-big .plan-view { max-height: calc(92vh - 70px); }
 .house-review-plan .plan-view canvas { max-width: none; }
 .dialog.full, dialog.full { width: 97vw !important; max-width: 97vw !important; }
+
+/* v297: the guide */
+.dialog:has(.guide) { width: min(860px, 94vw); }
+.guide { line-height: 1.55; font-size: 14px; }
+.guide h2 { font-size: 22px; margin: 0 0 6px; }
+.guide h3 { font-size: 17px; margin: 22px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.guide h4 { font-size: 15px; margin: 16px 0 6px; }
+.guide p { margin: 6px 0 10px; }
+.guide ul, .guide ol { margin: 4px 0 10px; padding-left: 22px; }
+.guide li { margin: 3px 0; }
+.guide li.nested { margin-left: 20px; list-style: circle; }
+.guide table { border-collapse: collapse; margin: 8px 0 12px; width: 100%; }
+.guide th, .guide td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+.guide code { font-size: 12px; padding: 1px 4px; border-radius: 3px; background: rgba(127, 127, 127, 0.18); }
+.guide a { color: inherit; text-decoration: underline; cursor: pointer; }
+.guide hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }

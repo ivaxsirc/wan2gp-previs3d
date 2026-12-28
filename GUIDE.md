@@ -1,0 +1,252 @@
+# Previs 3D — Guide
+
+*[Versió en català: GUIA.md](GUIA.md)*
+
+Previs 3D is a **virtual film set** inside WanGP. You build a place in 3D, put people and objects in it, frame each shot with a
+camera, and turn each frame into a **realistic picture** that keeps where everything is. Those pictures can be used as start or end
+frames for a video, or sent to Showrunner.
+
+It is a personal, non-commercial project and is still being tested: expect bugs. When something fails, see
+[If something fails](#11-if-something-fails).
+
+**Contents**
+
+1. [Install](#1-install)
+2. [The screen and the keys](#2-the-screen-and-the-keys)
+3. [Your first set in five minutes](#3-your-first-set-in-five-minutes)
+4. [Build the place](#4-build-the-place)
+5. [Scan a real place](#5-scan-a-real-place)
+6. [People](#6-people)
+7. [Cameras and frames](#7-cameras-and-frames)
+8. [The realistic picture](#8-the-realistic-picture)
+9. [Models](#9-models)
+10. [Showrunner and Deepy](#10-showrunner-and-deepy)
+11. [If something fails](#11-if-something-fails)
+12. [Licences and credits](#12-licences-and-credits)
+
+---
+
+## 1. Install
+
+**From WanGP (the easy way):**
+
+1. In WanGP, open the **Plugins** tab.
+2. In **Install New Plugin**, paste this address and press **Download and Install Plugin**:
+   `https://github.com/ivaxsirc/wan2gp-previs3d`
+3. Tick **Previs 3D** in the list of plugins and press **Save Settings**.
+4. Restart WanGP. A **Previs 3D** tab appears.
+
+**By hand, from a zip:**
+
+1. Unzip it and copy the `wan2gp-previs3d` folder into WanGP's `plugins` folder
+   (with Pinokio: `pinokio\api\wan2gp.git\app\plugins`).
+2. Restart WanGP. If the tab does not appear, enable it in **Plugins** as above.
+3. To update it, replace the folder with the new one and restart WanGP again.
+
+**Good to know:**
+
+- The newest tools need **WanGP 24** or later. Everything else works on older versions.
+- The first time you use a model, WanGP downloads it: that first run is slower.
+- No Blender or any other program is needed.
+
+## 2. The screen and the keys
+
+- **Top**: **Your sets** (open, create or switch sets), the **Describe the set** sentence with the **Lay out** button,
+  **People** (the cast, with photos), the language **CA / EN** and **Models**.
+- **Left panel**: everything you can add (shapes, figures, cameras, houses, rooms, scans…) and, below it, the list of everything
+  in the set.
+- **Middle**: the 3D set. Drag to look around; scroll to zoom.
+- **Right panel**: the settings of whatever is selected.
+- **Bottom**: the captured frames and the jobs being done.
+
+| Key | What it does |
+|---|---|
+| **W** / **E** / **R** | Move / rotate / scale the selection |
+| **P** | Pose joints: click a part of the body (forearm → elbow, thigh → hip…) and turn it |
+| **M** | Measure between two points |
+| **F** | Centre the view on the selection |
+| **C** | Look through the camera (and back to the free view) |
+| **Space** | Capture the frame |
+| **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
+| **Ctrl+D** | Duplicate |
+| **Esc** | Stop what you are doing (a pending click, a measurement…) |
+
+## 3. Your first set in five minutes
+
+1. **Your sets → new set.**
+2. In **Describe the set**, write the place, who is in it, where they are and what they do. For example:
+   *"A small kitchen with a table in the middle; a woman sitting at the table reading and a man standing at the window."*
+3. Press **Lay out**. Deepy places the walls, furniture, figures and a camera, in metres.
+   With **Make models** ticked the furniture is made as real 3D models (slower); without it, they are simple shapes.
+4. Press **C** to look through the camera, adjust it and press **Space** to capture the frame.
+5. Open the frame at the bottom and press **Make it realistic**.
+
+Everything Deepy makes can be moved, changed or deleted afterwards.
+
+## 4. Build the place
+
+### Shapes and objects
+
+- **Box, Wall, Floor, Column, Sphere, Cone, Stairs**: simple shapes for sketching. Change their size in the right panel.
+- **Described object**: write what it is (a red car, a statue, a boat) and it becomes a 3D model.
+- **Import a model (GLB, PLY)**: a model of yours, or a scan made with another program.
+- **Mark it in a photo**: any object takes the shape of a photo you give it. Mark it with a rectangle, its outline or its name.
+  A building, or anything 6 m or bigger, is made **like a scanned place**.
+
+### Houses and rooms
+
+- **A house from its plans**: upload the floor plans; walls, doors, windows, glass and furniture are built.
+  - A hand-drawn plan is redrawn clean before it is read. Check the measurements.
+  - You can correct the structure in Photoshop before building: **Walls drawn on the plan (PSD)** (layer «Murs»)
+    and **Furniture from the plan (PSD)**.
+- **A house from a description**: the whole house from words (rooms, storeys, sizes).
+- **Change with words**: "make the kitchen bigger", "put a window on the back wall"…
+- **Façade from a photo (PSD)**: one side of the house built again with the windows and doors the photo shows
+  (layers «Façana» and «Finestres»).
+- **A room from photos**: photos of a real room become a 3D room, with the colours of the photos.
+- **Furniture from a photo**: one photo of a room; each piece of furniture becomes its own object, standing on the floor, in metres.
+  In **Also look for** you can add more things to find (hammock, piano…).
+- **A house plan from photos**, **Check the house with photos**: compare the 3D house with real photos.
+- **A tour of the house**: a camera in each room, in the order of a walk (see section 7).
+
+### Storeys
+
+In a house with several storeys you can choose which one shows (**Storey**, **All floors**), take the ceilings away to see inside
+(**No ceilings**), move a whole storey, add one (**+ Floor**) and **Join the storeys** if there is a gap between them.
+
+## 5. Scan a real place
+
+**Scan a place from photos or video** turns photos or a video of a real place (a house, a garden, a pool) into a 3D model.
+
+1. Upload the photos or the video. For a whole house, record one continuous video walking through every room.
+2. Choose the model. **Grog3D** makes the cleanest mesh.
+   - **Scene**: *A room or an object*, or *A building or a place seen from outside*.
+   - **More detail**: more steps and a 4096 texture (slower).
+   - **Put the photos' own pixels on the mesh** (ticked by default): the real photos are laid onto the model, much sharper.
+   - **And each photo ×2 first, faithfully (WinkyUpscaler)**: each photo is made twice as big without inventing anything, for a sharper texture.
+3. With a video, Previs picks the photos. You can check them: **✕** deletes repeated or blurry ones, **Add photos** adds yours
+   and **Add more from the video** takes more.
+
+**Only one photo of a building?** Open **Only one photo of a building? A video model goes round it for you**: a video model goes
+round the building (an arc or the full circle, at 720p or 1080p) and that video is scanned. If you close the window while it runs,
+the photos are there when you open it again.
+
+### After scanning
+
+Select the scan and, in the right panel:
+
+- **Real size**: **To real scale with MoGe-2** measures the photo in metres and puts the scan at its size. If you know how tall
+  something is, write it in **Or its real height (m)**. The floor stays on the floor.
+- **The things in the scan → Split it into objects**: each piece of furniture or thing it finds becomes its own object, which you
+  can move or take away. **Also look for** adds more things to find. Pictures you already had of those objects are kept.
+- **Make the cameras**: a camera exactly where each ticked photo was taken, with the photo as its background. Put 3D people and
+  things over it, look closer, sharpen it and make it more real.
+
+## 6. People
+
+### Adding a person
+
+- **Figure**: an articulated mannequin. In the right panel choose the body (man, woman or child), the height and the pose.
+- **A person, described**: write who it is, what they do and where. For example:
+  - *"a 6-year-old girl sitting on the sofa"*
+  - *"a woman in a swimsuit swimming in the pool"*
+  - *"a man leaning on the railing with one elbow, looking at the sea"*
+
+  Then:
+  - press **Put her there** and let Previs place her: if you say where (*on the right edge of the pool*, *at the back*,
+    *by the window*), it looks for that place in the camera's photo;
+  - or **Click where on the 3D…** and click the exact point. On a chair, sofa or bed she sits or lies on it; on the floor she stands.
+
+  **Pose**: if the sentence says a pose from the list (standing, walking, sitting, lying, swimming, kneeling, waving…), the figure
+  takes it at once. For any other pose (*taking a photo with her phone*, *stretching after a run*…), with **Any other pose, from
+  the sentence** ticked the figure appears standing and, a few seconds later, takes that pose: Previs draws a person in that pose
+  and reads the body from it. If a joint is not right, fix it with **P**.
+- **People from a photo**: each person in a photo becomes a figure, with their pose and their place.
+
+### Figure settings
+
+- **Pose**: the list of poses, or **P** to turn each joint by hand. **Off the floor** lifts it.
+- **Like in a photo…**: the figure copies the pose of a person in a photo (arms, legs, back, head and hands).
+- **Motion from a video**: the figure moves like the person in a short video; the slider chooses the moment shown.
+- **Realistic body**: a real human body instead of the mannequin, with age, weight, muscle, clothes, hair and shoes.
+  The clothes are a guide: the realistic picture draws the real clothes from the description and the photo.
+- **Real photo**: a photo of the actual person. In the realistic picture that person is drawn from the photo (face, hair,
+  clothes) in the figure's pose.
+- **3D character → Make the character**: a 3D character made from photos of someone, put on the figure.
+
+**People** (at the top) is the cast: give a photo of each person and Deepy gives each figure its photo.
+
+## 7. Cameras and frames
+
+1. **Camera** adds a camera where you are looking. Press **C** to look through it.
+2. In the right panel: the **Lens** (mm), the position and where it looks.
+3. **Picture to trace** (optional): a picture over the view, to match the set to a real photo. It never shows in the frames.
+4. Cameras made from a scan's photos can use the photo **as the background**: what you put in 3D stays in front of the photo,
+   and what is behind the scan is hidden. You can zoom in and sharpen the photo.
+5. **Capture frame** (**Space**): saves the clay render, the depth map and where each person is.
+   For a shot with movement, capture the start, change the poses and capture the end.
+
+**A tour of the house**: a camera in each room, entering by its door, and a frame of each. Make the first one realistic with
+"The same for every room of the tour" and then send them all to Showrunner.
+
+## 8. The realistic picture
+
+Open a frame and press **Make it realistic**.
+
+- **Model**: the one that makes the picture (Qwen Image 2.1, Qwen Image Edit 2511, H3-Image, P-H3-Image…).
+- **Reference pictures**: photos that show how each thing should look. Say whether each is a **person** (and which figure), the
+  **place**, an **object** or a **style**. With a photo of the real place, choose whether it takes only its light and look, or
+  its content too.
+- **Respect the positions**: a photo is drawn on the depth map first, so walls, furniture and people stay in place. Very good for
+  close shots.
+- People with a **real photo** are drawn again from their photo, in the figure's pose.
+
+On a realistic picture:
+
+- **Make it more real**: one more pass of light, shadows and textures, without moving anything.
+  - **Keep the people as they were (their faces)**: people with a real photo are laid back as they were, so their faces are not lost.
+  - The **Anything2Real LoRA** makes it more photographic (download it with a button, see section 9).
+- **Review object by object**: choose a photo of each object and use it as a reference, so it looks like the real one.
+  If you look for "table" and three are found, **Give them all** gives each object its own.
+- **Sharpen and enlarge**: **Only sharpen this one** or **Only enlarge this one ×2/×4, faithful (WinkyUpscaler)**, which makes the
+  picture bigger without inventing anything.
+- **Retouch in WanDini**: opens the picture in WanDini (WanGP 24) to turn an object in 3D or retouch it.
+- **Make another version**, compare versions with the slider, **Save this picture** or **Save every step**.
+
+### People who are not standing
+
+For people sitting, lying, swimming or posed by hand, the realistic picture uses **PoseStudio** or **P-H3**, which follow the
+mannequin's pose. The **PoseStudio LoRA** is downloaded with a button, in the same window or in **Models**.
+
+## 9. Models
+
+The **Models** button (top right) shows which model each tool uses and which ones you have. Some download with one button,
+straight into the right WanGP folder:
+
+- **Anything2Real LoRA**: more photographic pictures with Qwen Image Edit.
+- **PoseStudio LoRA** and **AnyAngle**: people from their photo, in any pose.
+- **WinkyUpscaler 2** (Faithful enlarging): faithful ×2 or ×4 for camera photos, scans and realistic pictures.
+
+The other models (Grog3D, MoGe-2, SAM 3, SAM 3D Body, Qwen…) are downloaded by WanGP the first time they are used.
+
+## 10. Showrunner and Deepy
+
+- Ask **Deepy** to lay out a set, add people, frame shots and return the realistic start and end pictures.
+- **Send** takes a realistic picture to a Showrunner shot as its start or end image.
+- Previs can read Showrunner's 3D script and lay out its set.
+
+## 11. If something fails
+
+- Copy the lines of the WanGP log that have `[Previs 3D]` and `Traceback`, and send them.
+- If a model is missing, **Models** tells you which one.
+- Tips:
+  - Describe people with their clothes in the sentence or the real photo; a bare body pushes the picture towards a naked person.
+  - Give a figure a **real photo** when you want a specific person: it keeps their face and clothes.
+  - If a person looks giant or tiny in a scan, put the scan to **Real size** first.
+  - If a described pose looks odd, describe it a little more.
+
+## 12. Licences and credits
+
+Previs 3D is a personal, non-commercial project. Some WanGP models it uses (SAM 3D, ActionMesh and others) are for
+**non-commercial use** only. The human body comes from MakeHuman / MPFB2 (CC0, public domain). WinkyUpscaler 2 is Apache-2.0.
+The details of each model are in the [README](README.md).

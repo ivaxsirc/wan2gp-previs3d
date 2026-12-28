@@ -34,6 +34,7 @@ const form = (fields) => {
 
 export const api = {
   status: () => call('GET', `${BASE}/status`),
+  guide: (language) => call('GET', `${BASE}/guide?language=${encodeURIComponent(language)}`),  // v297
   saveSettings: (settings) => call('POST', `${BASE}/settings`, settings),
   scenes: () => call('GET', `${BASE}/scenes`),
   createScene: (title, prompt = '', link = {}) => call('POST', `${BASE}/scenes`, {title, prompt, link}),
@@ -111,6 +112,7 @@ export const api = {
   describe: (id, pictures) => call('POST', `${BASE}/scenes/${id}/describe`, form({pictures})),
   installPoseLora: (id) => call('POST', `${BASE}/scenes/${id}/pose-lora`),  // v235
   installAnyangle: (id) => call('POST', `${BASE}/scenes/${id}/anyangle-lora`),
+  poseFromWords: (id, text, body) => call('POST', `${BASE}/scenes/${id}/pose-from-words`, form({text, body})),  // v296
   scanToScale: (id, objectId, height = 0) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/to-scale`, form({height})),  // v294
   placeInPhoto: (id, picture, text) => call('POST', `${BASE}/scenes/${id}/place-in-photo`, form({picture, text})),  // v288
   photoCameras: (id, objectId, photos) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/photo-cameras`, form({photos: photos.join('|')})),  // v287

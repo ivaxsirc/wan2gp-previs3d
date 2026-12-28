@@ -21,7 +21,7 @@ KINDS = (*PRIMITIVES, "figure", "asset", "scan")
 SHAPES = ("chair", "armchair", "sofa", "stool", "bench", "table", "desk", "bed", "nightstand", "wardrobe", "cabinet", "shelf", "counter",
           "fridge", "toilet", "sink", "bathtub", "shower", "tv", "car", "lamp", "plant", "lounger", "rug", "pouf", "picture", "door", "window",
           "hob", "kitchen_sink", "glass_wall", "monitor", "beam", "pendant")  # v201; v206
-POSES = ("stand", "walk", "run", "guard", "punch", "kick", "sit", "crouch", "kneel", "jump", "lying", "point", "wave", "arms_crossed", "hands_up", "fall")
+POSES = ("stand", "walk", "run", "guard", "punch", "kick", "sit", "crouch", "kneel", "jump", "lying", "swim", "point", "wave", "arms_crossed", "hands_up", "fall")
 JOINTS = ("root", "hips", "spine", "chest", "neck", "head", "l_shoulder", "l_elbow", "l_wrist", "r_shoulder", "r_elbow", "r_wrist",
           "l_hip", "l_knee", "l_ankle", "r_hip", "r_knee", "r_ankle")
 ASPECTS = ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9")

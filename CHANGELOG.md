@@ -1,5 +1,20 @@
 # Previs 3D: versions / versions
 
+## v298
+- **Guia: la instal·lació, corregida.** Ara explica la manera fàcil, des de la pestanya **Plugins** de WanGP enganxant l'adreça del GitHub (`https://github.com/ivaxsirc/wan2gp-previs3d`), i a mà amb el zip. El README també hi porta l'adreça.
+
+## v297
+- **Guia nova, en català i en anglès.** Un botó **Guia** a dalt (al costat de Models) obre la guia dins de Previs, en l'idioma triat, amb un índex clicable i un enllaç per canviar d'idioma. És el mateix text que `GUIA.md` i `GUIDE.md`, que es veuen també al GitHub. Explica pas a pas el primer plató, muntar el lloc, escanejar un lloc real (Grog3D, mida real, separar en objectes, càmeres amb la foto de fons), persones (descrites, on van, qualsevol postura), càmeres, la imatge realista, els models i què fer si alguna cosa falla. Substitueix l'antic `TUTORIAL.md`.
+
+## v296
+- **Qualsevol postura, a partir de la frase.** A «Una persona, descrita», si la frase descriu una postura que no és a la llista («recolzada a la barana amb un colze», «fent una foto amb el mòbil», «estirant-se després de córrer»…), la figura apareix de seguida al seu lloc i, uns segons després, agafa aquella postura: el model de fotos dibuixa una persona sola, de cos sencer i sobre fons gris, en aquella postura (sense el lloc, que el dibuix no necessita), i SAM 3D Body en llegeix la postura, com fa amb les fotos reals. Si la postura és a la llista (asseguda, nedant…), o n'has triat una, va com sempre. La casella «Qualsevol altra postura, a partir de la frase» ho activa (marcada per defecte). Qualsevol articulació es pot corregir a mà (P).
+- El realista dibuixa les persones amb postura pròpia (a partir de la frase o feta a mà) amb PoseStudio o P-H3, que segueixen la postura del maniquí.
+
+## v295
+- **Postura nova: «Nedant».** El cos de bocaterrosa, en una braçada de crol: el braç dret estirat endavant per sobre del cap, l'esquerre enrere al llarg del cos, el cap una mica alçat per respirar i les cames llargues. Surt a la llista de postures, i la frase la tria sola amb «nedant», «nedar», «neda», «nadando» o «swimming». «Surant» o «flotant» la posen estirada panxa enlaire.
+- **A l'aigua.** Mirant per una càmera amb foto de fons, «una dona nedant a la piscina» (o clicant a l'aigua) la posa a la superfície de l'aigua, mig submergida (no dreta al fons ni a sobre).
+- El realista la dibuixa amb el mètode que agafa la postura del maniquí (PoseStudio o P-H3), com les persones assegudes.
+
 ## v294
 - **L'escaneig a mida real, perquè les persones no surtin gegants.** Un escaneig de Grog3D no surt a mida real (es fa dins d'un cub i en col·locar-lo se n'endevina la mida); les persones sí que fan 1,70 m. A l'inspector de l'escaneig, «Mida real» diu quants metres fa ara i:
   - «A escala real amb MoGe-2»: MoGe-2 llegeix la primera foto en metres, i la distància real de cada punt de la foto a la càmera, comparada amb la de l'escaneig des de la mateixa càmera, en dona l'escala (la mediana de milers de punts).

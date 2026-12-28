@@ -6029,6 +6029,45 @@ class PrevisService:
             return {"object": object_id, "people": len(people)}
         return self._start("pose", scene_id, f"Pose from a photo: {figure.get('name') or object_id}", work)
 
+    POSE_PICTURE_PROMPT = ("A full-body photograph of one single {body} {doing}. The whole body is in the picture, from the head to the feet, "
+                           "nothing cut off, every arm, hand, leg and foot clearly visible and not hidden. Plain light grey studio background, "
+                           "no furniture, no water, no other person, nothing else. Natural human proportions, sharp, even light.")
+
+    def pose_from_words(self, scene_id: str, text: str, body: str = "woman") -> dict[str, Any]:
+        """v296 (the user: «a person can be in many positions: can it understand them?»): any pose a sentence describes, not only the
+        listed ones: the photo model draws one person alone, whole, in that pose, and SAM 3D Body reads the pose from it, as it does from
+        a real photo; the figure takes it."""
+        sentence = str(text or "").strip()[:400]
+        if not sentence:
+            raise ValueError("Describe the pose.")
+        who = {"man": "man", "woman": "woman", "child": "child"}.get(body, "person")
+
+        def work(job: Job) -> dict[str, Any]:
+            english = self._english(job, sentence) or sentence
+            # what the sentence says about the place goes too (the model would draw it); the person and the pose stay
+            doing = re.sub(r"(?i)\b(in|at|by|on|near|next to|beside|inside|into)\s+(the|a|an)\s+(swimming pool|pool|garden|terrace|"
+                           r"house|room|kitchen|living room|sea|beach|lawn|street|park)\b", "", english).strip(" ,.")
+            # the person is named by the prompt already: «a woman leaning…» → «leaning…»
+            doing = re.sub(r"(?i)^(a|an|the|one)\s+(young\s+|old\s+|little\s+)?(woman|man|girl|boy|child|kid|person|lady|guy)\s+(who is\s+|is\s+)?", "", doing).strip(" ,.") or doing
+            config = self.config()
+            model = config.get("photo_model") or "qwen_image_21_turbo_7B"
+            if model == EDIT_2511:
+                model = "qwen_image_21_turbo_7B"
+            job.update(text=f"Drawing a person in that pose: «{doing[:60]}»", progress=0.05)
+            settings = edit_settings(config, model, "1:1", self.POSE_PICTURE_PROMPT.format(body=who, doing=doing), [])
+            settings.pop("image_refs", None)
+            settings["video_prompt_type"] = ""
+            picture = next(path for path in self._generate(job, settings, 0.05, 0.6) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"))
+            kept = self.store.keep_file(scene_id, picture, "poses", f"pose_{object_key(doing[:30]) or 'person'}")
+            job.update(text="Reading the pose from it (SAM 3D Body)", progress=0.65)
+            people = bodypose.people_from_pose(self._body_poses(job, self.store.resolve(scene_id, kept), 0.65, 0.98, 1.0))
+            if not people:
+                raise RuntimeError("SAM 3D Body found no person in the picture drawn for that pose: describe it again, or pose the figure by hand (P).")
+            print(f"[Previs 3D] A pose from words: «{doing}» → {len(people[0]['joints'])} joints")
+            return {"joints": people[0]["joints"], "picture": kept, "doing": doing}
+
+        return self._start("look", scene_id, "A pose from words", work)
+
     def people_from_photo(self, scene_id: str, photo: Path, at: list[float] | None = None, level: int = 0, facing: float = 0.0) -> dict[str, Any]:
         """Everyone in a photo becomes a figure in the set, each with its pose, its place among the others and the way it faces, as the
         camera of the photo saw them: they stand round `at` (x, z), the camera of the photo looking the way `facing` says (degrees about
@@ -11842,7 +11881,7 @@ class PrevisService:
             # v290 (the user: «sitting with her feet in the pool, but the realistic picture makes her stand as in her photo»): AnyAngle only
             # turns the photo to the camera, so the photo's pose stays: a figure not standing (sitting, lying, kneeling, crouching) is
             # drawn by PoseStudio when it is here, else by P-H3-Image, which takes the pose from the mannequin
-            sitting = str(item.get("pose") or "stand") in ("sit", "lying", "kneel", "crouch")
+            sitting = str(item.get("pose") or "stand") in ("sit", "lying", "kneel", "crouch", "swim") or bool(item.get("joints"))  # v296: posed by hand or from words
             if own == "anyangle" and sitting:
                 if wanted == "auto" and self._has_model(P_H3_MODEL) is not False:
                     own = "posestudio" if lora is not None else "h3"

@@ -3,14 +3,14 @@
 import * as THREE from 'three';
 import {t} from './i18n.js';
 
-export const POSES = ['stand', 'walk', 'run', 'guard', 'punch', 'kick', 'sit', 'crouch', 'kneel', 'jump', 'lying', 'point', 'wave', 'arms_crossed', 'hands_up', 'fall'];
+export const POSES = ['stand', 'walk', 'run', 'guard', 'punch', 'kick', 'sit', 'crouch', 'kneel', 'jump', 'lying', 'swim', 'point', 'wave', 'arms_crossed', 'hands_up', 'fall'];
 export const JOINTS = ['root', 'hips', 'spine', 'chest', 'neck', 'head', 'l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist',
   'l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_ankle'];
 export const JOINT_LABELS = {root: t('Whole body'), hips: t('Hips'), spine: t('Waist'), chest: t('Chest'), neck: t('Neck'), head: t('Head'),
   l_shoulder: t('Left shoulder'), l_elbow: t('Left elbow'), l_wrist: t('Left wrist'), r_shoulder: t('Right shoulder'), r_elbow: t('Right elbow'), r_wrist: t('Right wrist'),
   l_hip: t('Left hip'), l_knee: t('Left knee'), l_ankle: t('Left ankle'), r_hip: t('Right hip'), r_knee: t('Right knee'), r_ankle: t('Right ankle')};
 export const POSE_LABELS = {stand: t('Standing'), walk: t('Walking'), run: t('Running'), guard: t('Fighting guard'), punch: t('Punch'), kick: t('Front kick'), sit: t('Sitting'),
-  crouch: t('Crouching'), kneel: t('Kneeling'), jump: t('Jumping'), lying: t('Lying down'), point: t('Pointing'), wave: t('Waving'), arms_crossed: t('Arms crossed'),
+  crouch: t('Crouching'), kneel: t('Kneeling'), jump: t('Jumping'), lying: t('Lying down'), swim: t('Swimming'), point: t('Pointing'), wave: t('Waving'), arms_crossed: t('Arms crossed'),
   hands_up: t('Hands up'), fall: t('Falling')};
 
 // Mirror a right-side rotation onto the left side (the body is symmetric across X).
@@ -38,6 +38,10 @@ export const PRESETS = {
   kneel: {...arms([0, 0, -8], [-15, 0, 0]), l_hip: [-90, 0, 0], l_knee: [90, 0, 0], r_hip: [0, 0, 0], r_knee: [90, 0, 0], r_ankle: [40, 0, 0]},
   jump: {spine: [6, 0, 0], ...arms([-155, 0, -12], [-10, 0, 0]), ...legs([-45, 0, 0], [85, 0, 0]), ...both('ankle', [25, 0, 0])},
   lying: {root: [-90, 0, 0], ...arms([0, 0, -12], [-5, 0, 0]), ...legs([0, 0, -4], [3, 0, 0])},
+  // v295 (the user: «a person swimming is neither standing nor sitting»): face down, a front crawl stroke: the right arm reaching forward
+  // over the head, the left one back along the body, the head lifted to breathe, the legs long with a small kick
+  swim: {root: [90, 0, 0], head: [-30, 0, 0], neck: [-10, 0, 0], r_shoulder: [-165, 0, -8], r_elbow: [-12, 0, 0], l_shoulder: [25, 0, 10],
+    l_elbow: [-25, 0, 0], r_hip: [8, 0, 0], r_knee: [18, 0, 0], l_hip: [-10, 0, 0], l_knee: [6, 0, 0], ...both('ankle', [35, 0, 0])},
   fall: {root: [-55, 0, 0], head: [25, 0, 0], ...arms([-120, 0, -45], [-20, 0, 0]), l_hip: [-40, 0, 0], l_knee: [50, 0, 0], r_hip: [-15, 0, 0], r_knee: [20, 0, 0]},
   point: {r_shoulder: [-88, 18, -6], r_elbow: [-4, 0, 0], l_shoulder: [2, 0, 7], l_elbow: [-6, 0, 0], head: [0, -10, 0]},
   wave: {r_shoulder: [-10, 0, -150], r_elbow: [-35, 0, 0], l_shoulder: [2, 0, 7], l_elbow: [-6, 0, 0]},

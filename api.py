@@ -159,6 +159,7 @@ class Polish(BaseModel):
     lora_scale: float = 1.0
     finish: bool = False  # v226: sharpened at the end (ImageSR 2.0 Flash ×1)
     style_use: str = "look"  # v279: "content": the photo shows how the place really is, and its things are copied
+    keep_people: bool = True  # v292: the people with a photo kept as they were (their faces)
     creativity: int = 3
 
 
@@ -563,7 +564,7 @@ def create_app(service) -> FastAPI:
     @app.post("/api/scenes/{scene_id}/frames/{frame_id}/polish")
     def polish(scene_id: str, frame_id: str, request: Polish):
         return service.polish(scene_id, frame_id, request.version, request.change, request.model, request.room, request.style, request.snapback, request.simple, request.mood[:400], request.fix[:600], request.lora_scale,
-                              request.finish, request.creativity, "content" if request.style_use == "content" else "look")
+                              request.finish, request.creativity, "content" if request.style_use == "content" else "look", request.keep_people)
 
     @app.get("/api/scenes/{scene_id}/style-photos")
     def style_photos(scene_id: str):

@@ -4119,6 +4119,8 @@ def edit_settings(config: dict[str, Any], model: str, aspect: str, prompt: str, 
         strength = max(0.1, min(1.5, float(config.get('realism_lora_strength') or 0.85))) * max(0.0, min(1.5, float(lora_scale)))
         if lora and strength >= 0.02:  # v101: the run's own share of it (the slider of «Make it more real»); none at 0
             settings.update({"activated_loras": [lora], "loras_multipliers": f"{round(strength, 3):g}"})
+        else:  # v292: without a LoRA, its own full steps: else WanGP takes the last ones used with this model (4, of a fast LoRA: a grey picture)
+            settings.update({"activated_loras": [], "loras_multipliers": "", "num_inference_steps": 30, "guidance_scale": 4.0})
         return settings
     turbo = "turbo" in model
     settings = {"model_type": model, "prompt": prompt, "image_mode": 1, "video_prompt_type": "KI", "image_refs": refs[:10],
@@ -13623,6 +13625,24 @@ class PrevisService:
         kept = self.store.keep_file(scene_id, picture, "plates", f"style_{Path(filename or picture.name).stem}{picture.suffix}")
         return {"photo": kept}
 
+    def _keep_people(self, scene_id: str, frame: dict[str, Any], before: Path, after: Path) -> Path:
+        """v292: the people of the picture before (the frame's people mask, a little wider) laid over the new one, softly."""
+        import numpy as np
+        from PIL import Image, ImageFilter
+        with Image.open(after) as opened:
+            new = opened.convert("RGB")
+        with Image.open(before) as opened:
+            old = opened.convert("RGB").resize(new.size, Image.LANCZOS)
+        with Image.open(self.store.resolve(scene_id, frame["mask"])) as opened:
+            mask = opened.convert("L").resize(new.size, Image.BILINEAR)
+        grow = max(3, new.size[1] // 120) | 1
+        mask = mask.point(lambda value: 255 if value > 100 else 0).filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(grow / 2))
+        merged = Image.composite(old, new, mask)
+        target = after.with_name(f"{after.stem}_people.png")
+        merged.save(target)
+        print(f"[Previs 3D] More real: the people kept as they were ({float(np.asarray(mask).mean()) / 255:.1%} of the picture)")
+        return target
+
     def _frame_things(self, scene_id: str, frame: dict[str, Any], frame_id: str, limit: int) -> list[tuple[Path, str]]:
         """v284: the things this capture shows that have a picture alone (their own piece of a real photo, or one drawn or uploaded in
         the review), the biggest first: [(picture, "the sofa in the middle")], at most `limit`."""
@@ -13649,7 +13669,7 @@ class PrevisService:
 
     def polish(self, scene_id: str, frame_id: str, version: int = -1, change: float = POLISH_CHANGE, model: str = "", room: str = "",
                style: str = "", snapback: bool = False, simple: bool = True, mood: str = "", fix: str = "",
-               lora_scale: float = 1.0, finish: bool = False, creativity: int = 3, style_use: str = "look") -> dict[str, Any]:
+               lora_scale: float = 1.0, finish: bool = False, creativity: int = 3, style_use: str = "look", keep_people: bool = True) -> dict[str, Any]:
         """Make it more real (v68): one light pass over a finished version (image to image with part of the noise), for one coherent light,
         shadows and real textures. The result is a new version; the picture before it is its step."""
         frame = next((item for item in self.store.frames(scene_id) if item["id"] == frame_id), None)
@@ -13715,9 +13735,21 @@ class PrevisService:
             # v284 (the user: «the painting is not the one in the real photo, nor the sofa: I want it to keep to the real reference
             # pictures»): the things in the picture that have their own piece of a real photo (a split scan's things, or the review's),
             # each as its own reference: seen up close, the model copies them far better than from the whole photo
+            frame_now = next(item for item in self.store.frames(scene_id) if item["id"] == frame_id)
+            # v292 (the user: «Realistic gets her face right, but More real with the 2511 loses it»): each person with a real photo is
+            # that person, before any thing (the 2511 takes three pictures in all)
+            people = [] if ideogram else self._photo_figures(scene_id, frame_now)[: (1 if plain else 3)]
+            person_lines = []
+            for person in people:
+                refs.append(str(rgb_copy(self.store.folder(scene_id) / str(person["photo"]))))
+                person_lines.append(f"The person {where_in_frame([max(0.0, person['screen_x'] - 0.05), 0.2, min(1.0, person['screen_x'] + 0.05), 0.8])} is "
+                                    f"exactly the person in <image{len(refs) + 1}>: the same face, the same features, hair and skin; keep their "
+                                    f"pose, clothes, place and size from <image1>.")
+            if person_lines:
+                text += " " + " ".join(person_lines)
             if not ideogram and (style_use == "content" or style_path is None):
-                frame_now = next(item for item in self.store.frames(scene_id) if item["id"] == frame_id)
-                things = self._frame_things(scene_id, frame_now, frame_id, 3 if plain else 6)
+                room_left = (3 - 1 - len(refs)) if plain else (6 - len(people))
+                things = self._frame_things(scene_id, frame_now, frame_id, max(0, room_left))
                 lines = []
                 for alone, words in things:
                     refs.append(str(alone))
@@ -13776,6 +13808,13 @@ class PrevisService:
             picture = next((path for path in self._generate(job, settings, 0.0, 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
             if picture is None:
                 raise RuntimeError("The image model made no picture.")
+            if keep_people and frame_now.get("mask") and people:
+                # v292: the people as they were (their faces right) put back over the new picture, faded in at their edges
+                try:
+                    picture = self._keep_people(scene_id, frame_now, source, picture)
+                    text += "\n(the people with a photo kept as they were)"
+                except Exception as error:  # noqa: BLE001 - the new picture as it is
+                    print(f"[Previs 3D] More real: the people could not be kept as they were: {error}")
             if finish:  # v226: and then sharpened at its own size
                 job.update(text="Sharpening it at its own size (ImageSR 2.0 Flash ×1)")
                 try:

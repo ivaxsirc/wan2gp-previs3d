@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '291';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '292';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -6244,6 +6244,11 @@ function polishDialog(frame, base, tried = null, last = {}) {
   show();
   // v226: sharpened at the end, at its own size (Kandinsky ImageSR 2.0 Flash ×1, WanGP 24)
   const remembered = (() => { try { return JSON.parse(localStorage.getItem('previs3d.sharpen') || '{}'); } catch { return {}; } })();
+  // v292: the people with a real photo kept as they were (their faces), laid back over the new picture
+  const withPhotoPeople = (frame.snapshot?.objects || []).some((item) => item.type === 'figure' && item.photo);
+  const keepPeople = h('input', {type: 'checkbox', checked: true});
+  const keepPeopleRow = withPhotoPeople ? h('label', {class: 'check', title: t('The people who have a real photo stay as the picture before had them (their faces right): they are laid back over the new picture, faded in at their edges.')},
+    keepPeople, t('Keep the people as they were (their faces)')) : null;
   const finish = h('input', {type: 'checkbox', checked: !!remembered.on});
   const creativity = h('input', {type: 'range', min: 0, max: 8, step: 1, value: remembered.creativity ?? 3});
   const creativityValue = h('span', {class: 'muted'}, String(creativity.value));
@@ -6251,6 +6256,7 @@ function polishDialog(frame, base, tried = null, last = {}) {
   finish.addEventListener('change', remember);
   creativity.addEventListener('input', remember);
   const sharpenRow = h('div', {class: 'field-stack'},
+    keepPeopleRow,
     h('label', {class: 'check'}, finish, t('Then sharpen it at its own size (ImageSR 2.0 Flash ×1)')),
     h('div', {class: 'row', style: 'align-items:center;gap:8px'}, h('span', {}, t('Creativity')), creativity, creativityValue),
     h('p', {class: 'note'}, t('Finer real detail (skin, fabric, wood) without changing the size. Low creativity keeps small text and thin lines as they are; high may invent texture. It needs WanGP 24.')),
@@ -6267,7 +6273,7 @@ function polishDialog(frame, base, tried = null, last = {}) {
     }}, t('Only sharpen this one')));
   const run = async () => {
     try {
-      const job = await api.polish(state.scene.id, frame.id, base, change, model.value, state.scene.prompt || '', style, snapback, simple, mood.value(), fixBox.value.trim(), loraScale, finish.checked, +creativity.value, style ? styleUse.value : 'look');
+      const job = await api.polish(state.scene.id, frame.id, base, change, model.value, state.scene.prompt || '', style, snapback, simple, mood.value(), fixBox.value.trim(), loraScale, finish.checked, +creativity.value, style ? styleUse.value : 'look', keepPeople.checked);
       polishAfter.set(job.id, {base, change, model: model.value, style, styleUse: styleUse.value, snapback, simple, fix: fixBox.value, lora_scale: loraScale});
       closeDialog();
       state.jobs.push(job);

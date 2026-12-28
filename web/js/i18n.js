@@ -800,6 +800,8 @@ const CA = {
   'Hob': 'Fogons',
   'Kitchen sink': 'Pica de cuina',
   'Glass partition': 'Mampara de vidre',
+  "The people who have a real photo stay as the picture before had them (their faces right): they are laid back over the new picture, faded in at their edges.": "Les persones que tenen foto real es queden com estaven a la imatge d'abans (amb la cara bona): es tornen a posar a sobre de la imatge nova, fosos per les vores.",
+  "Keep the people as they were (their faces)": "Conserva les persones tal com eren (la cara)",
   "People from their photo": "Persones a partir de la seva foto",
   "PoseStudio LoRA": "LoRA de PoseStudio",
   "keeps the photo's pose: people standing": "conserva la postura de la foto: persones dretes",

@@ -1,5 +1,9 @@
 # Previs 3D: versions / versions
 
+## v292
+- **El 2511 sense LoRA ja no surt gris.** Sense LoRA, Previs no li deia quants passos fer, i WanGP agafava els de l'últim cop que vas fer servir el model (pocs, de LoRA ràpid): imatge grisa. Ara, sense LoRA: 30 passos i guiatge 4.
+- **«Fes-la més realista» conserva la cara de les persones.** Les persones amb foto real hi entren com a referència abans que cap altra cosa («la persona del mig és exactament la de la imatge N: la mateixa cara, faccions, cabells i pell»), dins del límit de 3 imatges del 2511 (1 persona) o de 6 amb el Qwen 2.1. I l'opció nova, marcada, «Conserva les persones tal com eren (la cara)»: després del pas, la persona de la versió d'abans (la del «Realista», amb la cara bona) es torna a posar a sobre, fosa per les vores, amb la màscara de les persones del fotograma.
+
 ## v291
 - **El botó del LoRA de PoseStudio ja surt.** Al diàleg «Realista», si ja tenies el LoRA d'AnyAngle, el de PoseStudio no s'ensenyava mai. Ara surten tots dos, cadascun instal·lat o amb el seu botó.
 - **A Models, «Persones a partir de la seva foto»:** el LoRA d'AnyAngle (conserva la postura de la foto: persones dretes) i el de PoseStudio (agafa la postura de la figura: asseguda, estirada…), cadascun amb «Baixa» o «instal·lat». Amb tots dos, «auto» fa servir PoseStudio per a les persones que no estan dretes.

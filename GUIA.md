@@ -170,10 +170,24 @@ Selecciona l'escaneig i, a l'inspector:
 - **Com a la foto…**: la figura copia la postura d'una persona d'una foto (braços, cames, esquena, cap i mans).
 - **Moviment d'un vídeo**: la figura es mou com la persona d'un vídeo curt; amb el lliscador tries quin moment es veu.
 - **Cos realista**: un cos humà de debò en lloc del maniquí, amb edat, pes, musculatura, roba, cabell i sabates.
-  La roba és orientativa: la imatge realista dibuixa la roba de debò a partir de la descripció i de la foto.
+  Entre la roba hi ha **biquini** i **banyador**. La roba és orientativa: la imatge realista dibuixa la roba de debò a partir
+  de la **Roba**, l'**Aspecte** i les fotos.
 - **Foto real**: una foto de la persona de debò. A la imatge realista aquella persona es dibuixa a partir de la foto (cara,
   cabell, roba) amb la postura de la figura.
+- **Roba** i **Foto de la roba**: per vestir la persona amb una altra roba que la de la seva foto. La cara continua sent la de la
+  foto real, i la roba és la que escrius (*un biquini vermell*, *un vestit negre amb corbata*) o la d'una foto (la peça sola o algú
+  que la porta: només se n'agafa la roba). Si escrius un biquini o un banyador, el cos realista també es vesteix així.
+  També ho pots posar directament a «Una persona, descrita».
 - **Personatge 3D → Fes el personatge**: un personatge 3D fet a partir de fotos d'algú, posat sobre la figura.
+- **Les meves postures**: **Desa aquesta postura…** guarda la postura de la figura amb un nom, i **Fes-ne servir una…** la posa a
+  qualsevol figura de qualsevol plató.
+- **Estudi de retrat → Obre l'estudi…**: la figura sola, tal com està al plató, sobre un fons d'estudi.
+  - **Vista**: de cara, a ¾ (dreta o esquerra), de perfil (dret o esquerre) o d'esquena, d'un sol clic; arrossegant hi gires al voltant.
+  - **Enquadrament**: tot el cos, o cap i espatlles.
+  - **Com es veu**: tal com és, argila blanca, filferro o esquelet (el costat esquerre en blau i el dret en vermell).
+  - **Fons** gris, blanc, negre o verd (per retallar), l'**objectiu**, d'on ve la llum i a quina alçada, la llum de contorn i l'ombra.
+  - **Desa aquesta vista**, o **Desa totes les vistes (zip)**: les sis vistes d'un cop (o 24, en totes les maneres de veure-la),
+    per fer-les servir de referència.
 
 **Persones** (a dalt) és el repartiment: hi poses una foto de cada persona i Deepy dona a cada figura la foto que li toca.
 

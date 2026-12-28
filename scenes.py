@@ -29,8 +29,8 @@ FIGURE_HEIGHT = 1.75
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
-OUTFIT_TOPS = ("none", "tshirt", "longsleeve", "tank", "jacket")
-OUTFIT_BOTTOMS = ("none", "trousers", "shorts", "skirt", "longskirt")
+OUTFIT_TOPS = ("none", "tshirt", "longsleeve", "tank", "jacket", "bikini", "swimsuit")
+OUTFIT_BOTTOMS = ("none", "trousers", "shorts", "skirt", "longskirt", "briefs")
 OUTFIT_HAIR = ("none", "short", "long", "bun", "ponytail")
 
 def _number(value: Any, default: float, low: float | None = None, high: float | None = None) -> float:
@@ -112,6 +112,10 @@ def normalize_object(raw: Any, taken: set[str]) -> dict[str, Any] | None:
         item["lift"] = _number(raw.get("lift"), 0.0, -5.0, 20.0)
         item["cast"] = _text(raw.get("cast"), 120)  # a Showrunner cast member id
         item["description"] = _text(raw.get("description"), 400)
+        # v299 (the user: «the face the right one, and the clothes the ones you want or the reference image's»): clothes in words and
+        # a photo of the clothes, worn instead of the clothes of the person's photo
+        item["clothes"] = _text(raw.get("clothes"), 300)
+        item["clothes_photo"] = _text(raw.get("clothes_photo"), 300)
         item["pose_photo"] = _text(raw.get("pose_photo"), 300)  # v224: the photo its pose was taken from
         item["photo"] = _text(raw.get("photo"), 300)  # v214: a real photo of the person (a file in the scene), for the realistic picture
         item["model"] = _text(raw.get("model"), 300)  # v216: the character's mesh, made from its photos (character.js puts it on the skeleton)

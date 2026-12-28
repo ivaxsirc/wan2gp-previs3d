@@ -1,5 +1,15 @@
 # Previs 3D: versions / versions
 
+## v300
+- **Estudi de retrat** (idea de PortraitOrbit): a l'inspector de cada figura, «Obre l'estudi…» mostra la figura sola, tal com està al plató (cos realista, roba, personatge 3D), sobre un fons d'estudi. Vistes d'un clic (de cara, ¾ dreta i esquerra, perfil dret i esquerre, d'esquena), tot el cos o cap i espatlles, i quatre maneres de veure-la: tal com és, argila blanca, filferro i esquelet. Fons gris, blanc, negre o verd, objectiu de 24 a 135 mm, llum principal que gira al seu voltant i a l'alçada que vulguis, llum de contorn i ombra. «Desa aquesta vista» o «Desa totes les vistes (zip)»: 6 imatges, o 24 en totes les maneres.
+- **Les meves postures** (idea de Dessindai): «Desa aquesta postura…» guarda la postura d'una figura amb un nom (al servidor, `poses.json`) i «Fes-ne servir una…» la posa a qualsevol figura de qualsevol plató.
+- La guia explica totes dues coses.
+
+## v299
+- **La roba de cada persona, a part de la cara.** Cada figura té **Roba** (escrita: «un biquini vermell», «un vestit negre amb corbata») i **Foto de la roba** (la peça sola o algú que la porta). Amb una foto real, la cara és la de la persona i la roba la que has triat: PoseStudio o P-H3 la dibuixen (AnyAngle copia la roba de la foto, així que en aquest cas no es fa servir), i el text de la imatge realista també la diu. La roba escrita en català es posa en anglès abans d'arribar al model. També es pot posar a «Una persona, descrita».
+- **Biquini i banyador** al cos realista: «Biquini (a dalt)», «Banyador (d'una peça)» i «Biquini (a baix) o slip». Si la frase o la roba diuen biquini o banyador, la figura ja surt vestida així (un home, amb banyador curt).
+- La guia explica la roba nova.
+
 ## v298
 - **Guia: la instal·lació, corregida.** Ara explica la manera fàcil, des de la pestanya **Plugins** de WanGP enganxant l'adreça del GitHub (`https://github.com/ivaxsirc/wan2gp-previs3d`), i a mà amb el zip. El README també hi porta l'adreça.
 

@@ -5132,6 +5132,14 @@ def normalized_cameras(path: Path) -> Path:
     target.write_text(json.dumps({"cameras": cameras}, indent=1), encoding="utf-8")
     return target
 
+def clothes_words(clothes: str, picture: int, tag: str) -> str:
+    """v299: what a person wears instead of the clothes of their photo: the words said, and/or the clothes of a picture (only its clothes)."""
+    if picture:
+        shown = f"the clothes shown in {tag.format(n=picture)} (only the clothes: not the face, hair or body of anyone in it)"
+        return f"{clothes}, exactly as {shown}" if clothes else shown
+    return clothes
+
+
 def rgb_copy(path: Path) -> Path:
     """The picture without its alpha channel. Browsers save canvases as RGBA PNG; image models and ControlNets expect three channels
     (Z-Image's control encoder fails on four). The copy sits next to the picture and is made once."""
@@ -5175,6 +5183,33 @@ class PrevisService:
                                       if key in DEFAULT_CONFIG and value is not None and (value != "" or key in ("realism_lora", "qwen21_loras", "polish_loras"))}}
         (self.root / "config.json").write_text(json.dumps(config, indent=1), encoding="utf-8")
         return config
+
+    # v300: the poses the user keeps (poses.json next to config.json): a name, a pose of the list, its joints and its lift
+    def my_poses(self) -> list[dict[str, Any]]:
+        try:
+            poses = json.loads((self.root / "poses.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [pose for pose in poses if isinstance(pose, dict) and pose.get("name")] if isinstance(poses, list) else []
+
+    def keep_pose(self, raw: dict[str, Any]) -> list[dict[str, Any]]:
+        from .scenes import JOINTS, POSES
+        name = re.sub(r"\s+", " ", str(raw.get("name") or "")).strip()[:60]
+        if not name:
+            raise ValueError("The pose needs a name.")
+        joints = raw.get("joints") if isinstance(raw.get("joints"), dict) else {}
+        pose = {"name": name, "pose": str(raw.get("pose")) if str(raw.get("pose")) in POSES else "stand",
+                "joints": {joint: [float(v) for v in value][:3] for joint, value in joints.items()
+                           if joint in JOINTS and isinstance(value, (list, tuple)) and len(value) >= 3},
+                "lift": max(0.0, min(2.0, float(raw.get("lift") or 0)))}
+        poses = [entry for entry in self.my_poses() if entry["name"].casefold() != name.casefold()] + [pose]
+        (self.root / "poses.json").write_text(json.dumps(poses, indent=1, ensure_ascii=False), encoding="utf-8")
+        return poses
+
+    def forget_pose(self, name: str) -> list[dict[str, Any]]:
+        poses = [entry for entry in self.my_poses() if entry["name"] != name]
+        (self.root / "poses.json").write_text(json.dumps(poses, indent=1, ensure_ascii=False), encoding="utf-8")
+        return poses
 
     def status(self) -> dict[str, Any]:
         try:
@@ -5254,11 +5289,31 @@ class PrevisService:
                 text = text.replace(part, english if english.endswith((".", "!", "?")) else english + ".")
         return text
 
+    def _clothes_in_english(self, job: Job, prompt: str) -> str:
+        """v299: the clothes written for a figure («un biquini vermell») inside an English prompt are too few words to be found as Catalan:
+        each figure's clothes of the job's scene are put into English where the prompt has them."""
+        scene_id = getattr(job, "scene_id", "")
+        if not scene_id:
+            return prompt
+        try:
+            objects = self.store.get(scene_id).get("objects") or []
+        except Exception:
+            return prompt
+        for item in objects:
+            clothes = str(item.get("clothes") or "").strip().rstrip(".") if item.get("type") == "figure" else ""
+            if clothes and clothes in prompt:
+                english = self._english(job, clothes).strip().rstrip(".")
+                if english and english != clothes:
+                    prompt = prompt.replace(clothes, english)
+        return prompt
+
     def _generate(self, job: Job, settings: dict[str, Any], low: float = 0.0, high: float = 1.0) -> list[Path]:
         if job.cancelled:
             raise RuntimeError("Cancelled.")
         if settings.get("prompt") and foreign_parts(settings["prompt"]):
             settings = {**settings, "prompt": self._english_parts(job, str(settings["prompt"]))}
+        if settings.get("prompt"):
+            settings = {**settings, "prompt": self._clothes_in_english(job, str(settings["prompt"]))}
         with self._gpu:
             session = self.plugin.deepy.web_session(self._workspace())
             task = session.submit_task({key: value for key, value in settings.items() if value is not None}, callbacks=_TaskProgress(job, low, high))
@@ -11781,7 +11836,13 @@ class PrevisService:
         folder = self.store.folder(scene_id)
         objects = (frame.get("snapshot") or {}).get("objects") or []
         seen = {entry["id"]: entry for entry in frame.get("figures") or [] if entry.get("visible", True)}
-        return [{**item, "screen_x": float(seen[item["id"]].get("x", 0.5))} for item in objects
+        # v299: the clothes as they are now (written after the capture too)
+        try:
+            now = {item.get("id"): item for item in self.store.get(scene_id).get("objects") or []}
+        except Exception:
+            now = {}
+        worn = lambda item: {key: (now.get(item["id"]) or item).get(key) or "" for key in ("clothes", "clothes_photo")}
+        return [{**item, **worn(item), "screen_x": float(seen[item["id"]].get("x", 0.5))} for item in objects
                 if item.get("type") == "figure" and item.get("photo") and item["id"] in seen and (folder / str(item["photo"])).is_file()]
 
     def _studio_ready(self, scene_id: str, frame: dict[str, Any]) -> bool:
@@ -11890,6 +11951,15 @@ class PrevisService:
                 else:
                     print(f"[Previs 3D] {item.get('name') or 'A person'} is {item.get('pose')}, but AnyAngle keeps the photo's pose: choose «auto», "
                           f"PoseStudio or P-H3 in Models → people, for this pose")
+            # v299 (the user: «the face the right one, and the clothes the ones you want or the reference image's»): other clothes, in words
+            # or from a photo of them. AnyAngle only turns the photo (its clothes too): PoseStudio or P-H3 draw them instead.
+            clothes = str(item.get("clothes") or "").strip().rstrip(".")
+            clothes_photo = folder / str(item.get("clothes_photo") or "")
+            clothes_photo = clothes_photo if item.get("clothes_photo") and clothes_photo.is_file() else None
+            if (clothes or clothes_photo) and own == "anyangle":
+                own = "posestudio" if lora is not None else "h3"
+                print(f"[Previs 3D] {item.get('name') or 'A person'} wears other clothes than in the photo: drawn by "
+                      f"{'PoseStudio' if own == 'posestudio' else 'P-H3-Image'} (AnyAngle keeps the photo's clothes)")
             if own == "posestudio":  # in grey, as the PoseStudio mannequin is (its shading kept: the pose reads from it, nothing of its colour)
                 shade = clay[sy0:sy1, sx0:sx1].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
                 shade = np.clip(70 + (shade - shade[region].min()) / max(float(np.ptp(shade[region])), 1.0) * 150, 0, 255).astype(np.uint8)
@@ -11904,18 +11974,25 @@ class PrevisService:
             name = item.get("name") or "the person"
             job.update(text=f"Drawing {name} from their photo in the figure's pose ({ {'anyangle': 'AnyAngle LoRA', 'posestudio': 'PoseStudio LoRA', 'h3': 'P-H3-Image', 'render': 'its 3D character made real'}[own] })")
             refs = [str(mannequin)] if own == "render" else [str(mannequin), str(rgb_copy(folder / str(item["photo"])))]
+            if clothes_photo is not None:
+                refs.append(str(rgb_copy(clothes_photo)))
+            wear = clothes_words(clothes, len(refs) if clothes_photo is not None else 0, "<Picture {n}>" if own == "h3" else "image{n}" if own == "posestudio" else "<image{n}>")
             qwen = {"model_type": model, "image_mode": 1, "video_prompt_type": "KI", "image_refs": refs, "resolution": f"{gw}x{gh}",
                     "loras_multipliers": "1", "num_inference_steps": 8 if turbo else 30, "guidance_scale": 1.0 if turbo else 4.0,
                     "sample_solver": "qwen21_turbo" if turbo else "default"}
             if own == "render":
-                settings = {**qwen, "prompt": RENDER_PROMPT, "loras_multipliers": ""}
+                settings = {**qwen, "prompt": RENDER_PROMPT if not wear else RENDER_PROMPT.replace("Keep the same face, hair, sunglasses and clothes.",
+                            f"Keep the same face, hair and sunglasses. The person wears {wear}."), "loras_multipliers": ""}
             elif own == "anyangle":  # exactly what the user's AnyAngle Studio does: <image1> the render, <image2> the photo
                 settings = {**qwen, "prompt": ANYANGLE_PROMPT, "activated_loras": [anyangle.name]}
             elif own == "posestudio":
-                settings = {**qwen, "prompt": POSE_PROMPT, "activated_loras": [lora.name], "guidance_scale": 1.0,
+                settings = {**qwen, "prompt": POSE_PROMPT + (f". The same face and hair as image2, but wearing {wear} instead of the clothes in image2." if wear else ""),
+                            "activated_loras": [lora.name], "guidance_scale": 1.0,
                             "num_inference_steps": 8 if turbo else 25}
             else:
-                settings = {"model_type": P_H3_MODEL, "prompt": POSE_H3_PROMPT, "image_mode": 1, "video_prompt_type": "KI", "image_refs": refs,
+                settings = {"model_type": P_H3_MODEL, "prompt": POSE_H3_PROMPT if not wear else POSE_H3_PROMPT.replace(
+                                "its identity, face, hair, clothing, materials and colors stay the same",
+                                f"its identity, face and hair stay the same, but it wears {wear} instead of its own clothes"), "image_mode": 1, "video_prompt_type": "KI", "image_refs": refs,
                             "resolution": f"{gw}x{gh}", "num_inference_steps": 8, "guidance_scale": 1.0, "sample_solver": "euler"}
             made = next((path for path in self._generate(job, settings, low + share * number, low + share * (number + 1))
                          if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)

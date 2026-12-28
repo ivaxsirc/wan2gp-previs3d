@@ -416,3 +416,11 @@ label.review-look.none.upload:hover { border-color: var(--tape); opacity: 1; }
 .guide code { font-size: 12px; padding: 1px 4px; border-radius: 3px; background: rgba(127, 127, 127, 0.18); }
 .guide a { color: inherit; text-decoration: underline; cursor: pointer; }
 .guide hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+
+/* v300: the portrait studio */
+.dialog:has(.studio) { width: min(1120px, 96vw); }
+.studio { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.studio-view { flex: 0 1 430px; min-width: 280px; }
+.studio-controls { flex: 1 1 380px; min-width: 300px; display: flex; flex-direction: column; gap: 4px; }
+.studio-controls .chips { flex-wrap: wrap; }
+.studio-controls input[type=range] { width: 100%; }

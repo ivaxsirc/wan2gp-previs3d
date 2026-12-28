@@ -649,8 +649,8 @@ function photoPaint(human, key, points, scale, solved, painted) {
 // A garment is the part of the skin it covers, a little outside it (so it bends with every joint), or, for a skirt and long hair,
 // a sheet built around the body and tied to its bones. Each is given by a few words: what kind, and its colour.
 export const OUTFIT = {
-  top: ['none', 'tshirt', 'longsleeve', 'tank', 'jacket'],
-  bottom: ['none', 'trousers', 'shorts', 'skirt', 'longskirt'],
+  top: ['none', 'tshirt', 'longsleeve', 'tank', 'jacket', 'bikini', 'swimsuit'],  // v299: swimwear
+  bottom: ['none', 'trousers', 'shorts', 'skirt', 'longskirt', 'briefs'],
   hair: ['none', 'short', 'long', 'bun', 'ponytail'],
 };
 export const OUTFIT_COLORS = {top: '#6b7f99', bottom: '#3b4150', shoes: '#2b2623', hair: '#3b2a1f'};
@@ -809,7 +809,13 @@ function dressOutfit(human, gender, points, posed, outfit, skin, scale) {
   const waist = H * 0.585, hipY = J('l_hip').y, kneeY = J('l_knee').y, ankleY = J('l_ankle').y;
   // the top
   const top = outfit.top || 'none';
-  if (top !== 'none') {
+  if (top === 'bikini') {  // v299: a band round the chest
+    const chestY = J('chest').y;
+    shell((i) => torso(i) && y(i) > chestY - 0.045 * H && y(i) < chestY + 0.02 * H, 0.008, 'top');
+  } else if (top === 'swimsuit') {  // v299: one piece, from the crotch to under the arms, no sleeves
+    const chestY = J('chest').y;
+    shell((i) => (torso(i) && y(i) < chestY + 0.025 * H) || (leg(i) && facts.along[i] < 0.03 && facts.along[i] > -1), 0.008, 'top');
+  } else if (top !== 'none') {
     const sleeve = {tshirt: 0.33, longsleeve: 0.97, tank: -0.02, jacket: 0.99}[top] ?? 0.33;
     const hem = top === 'jacket' ? H * 0.5 : H * 0.545;
     const neck = J('neck').y - (top === 'tank' ? 0.035 : 0.005) * H;
@@ -821,6 +827,8 @@ function dressOutfit(human, gender, points, posed, outfit, skin, scale) {
   if (bottom === 'trousers' || bottom === 'shorts') {
     const length = bottom === 'shorts' ? 0.33 : 0.95;
     shell((i) => (torso(i) && y(i) < waist) || (leg(i) && facts.along[i] < length), 0.007, 'bottom');
+  } else if (bottom === 'briefs') {  // v299: a bikini bottom or swimming briefs
+    shell((i) => (torso(i) && y(i) < H * 0.555) || (leg(i) && facts.along[i] < 0.04 && facts.along[i] > -1), 0.007, 'bottom');
   } else if (bottom === 'skirt' || bottom === 'longskirt') {
     const hem = bottom === 'skirt' ? kneeY - 0.02 * H : ankleY + 0.06 * H;
     const rings = Array.from({length: 14}, (_, r) => waist - (waist - hem) * r / 13);

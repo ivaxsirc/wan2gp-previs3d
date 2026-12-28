@@ -34,6 +34,9 @@ const form = (fields) => {
 
 export const api = {
   status: () => call('GET', `${BASE}/status`),
+  myPoses: () => call('GET', `${BASE}/poses`),  // v300
+  keepPose: (pose) => call('POST', `${BASE}/poses`, pose),
+  forgetPose: (name) => call('DELETE', `${BASE}/poses?name=${encodeURIComponent(name)}`),
   guide: (language) => call('GET', `${BASE}/guide?language=${encodeURIComponent(language)}`),  // v297
   saveSettings: (settings) => call('POST', `${BASE}/settings`, settings),
   scenes: () => call('GET', `${BASE}/scenes`),

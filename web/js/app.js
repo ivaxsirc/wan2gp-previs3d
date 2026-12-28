@@ -4,10 +4,11 @@ import * as THREE from 'three';
 import {ASPECTS, Stage} from './stage.js';
 import {BODIES, BODY_HEIGHTS, BODY_LABELS, JOINT_LABELS, JOINTS, POSE_LABELS, POSES} from './figure.js';
 import {api, showrunner} from './api.js';
+import {Studio, zipFiles} from './studio.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '298';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '300';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -232,8 +233,8 @@ function redo() {
 
 function findObject(id) { return state.scene?.objects.find((item) => item.id === id) || null; }
 const OUTFIT_LABELS = () => ({
-  top: {title: t('Clothes on top'), none: t('Nothing'), tshirt: t('T-shirt'), longsleeve: t('Long sleeves'), tank: t('Sleeveless'), jacket: t('Jacket or coat')},
-  bottom: {title: t('Clothes below'), none: t('Nothing'), trousers: t('Trousers'), shorts: t('Shorts'), skirt: t('Skirt'), longskirt: t('Long skirt or dress')},
+  top: {title: t('Clothes on top'), none: t('Nothing'), tshirt: t('T-shirt'), longsleeve: t('Long sleeves'), tank: t('Sleeveless'), jacket: t('Jacket or coat'), bikini: t('Bikini top'), swimsuit: t('Swimsuit (one piece)')},
+  bottom: {title: t('Clothes below'), none: t('Nothing'), trousers: t('Trousers'), shorts: t('Shorts'), skirt: t('Skirt'), longskirt: t('Long skirt or dress'), briefs: t('Bikini bottom or briefs')},
   hair: {title: t('Hair'), none: t('Bald'), short: t('Short'), long: t('Long'), bun: t('Bun'), ponytail: t('Ponytail')},
 });
 const SHAPE_LABELS = () => ({chair: t('Chair'), armchair: t('Armchair'), sofa: t('Sofa'), stool: t('Stool'), bench: t('Bench'), table: t('Table'),
@@ -1066,6 +1067,14 @@ function renderFigureFields(panel, item) {
   panel.append(fieldRow(t('Height'), slider(item.height, 0.8, 2.3, 0.01, (value, final) => changeObject(item, {height: value}, final), t('metres'))));
   panel.append(fieldRow(t('Pose'), h('select', {onchange: (event) => { changeObject(item, {pose: event.target.value, joints: {}, pose_photo: ''}); }},
     POSES.map((pose) => h('option', {value: pose, selected: pose === item.pose}, POSE_LABELS[pose])))));
+  // v300: the poses you keep (as Dessindai's pose gallery, but yours), and the portrait studio
+  panel.append(fieldRow(t('My poses'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    h('button', {class: 'plain small', type: 'button', onclick: (event) => myPosesMenu(event.currentTarget, item)}, t('Use one…')),
+    h('button', {class: 'plain small', type: 'button', onclick: () => savePoseDialog(item)}, t('Keep this pose…'))),
+    t('Poses you kept, for any figure of any set')));
+  panel.append(fieldRow(t('Portrait studio'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    h('button', {class: 'plain small', type: 'button', onclick: () => studioDialog(item)}, t('Open the studio…'))),
+    t('Alone on a backdrop: front, ¾, profile and back; clay, wireframe or skeleton; pictures to save')));
   panel.append(fieldRow(t('Off the floor'), slider(item.lift || 0, 0, 2, 0.01, (value, final) => changeObject(item, {lift: value}, final), t('metres, for jumps'))));
   const cast = state.sr.production?.cast || [];
   if (cast.length) {
@@ -1086,6 +1095,20 @@ function renderFigureFields(panel, item) {
     h('button', {class: 'plain small', type: 'button', onclick: () => photoInput.click()}, item.photo ? t('Another…') : t('Choose…')),
     item.photo ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {photo: ''}); renderInspector(); }}, t('Remove')) : null),
     t('Given to the realistic picture as this person')));
+  // v299 (the user: «the face the right one, and the clothes the ones you want or the reference image's»): what the person wears, in words
+  // or from a photo of the clothes, instead of the clothes of her own photo
+  panel.append(fieldRow(t('Clothes'), textInput(item.clothes || '', (value) => changeObject(item, {clothes: value, ...swimOutfit(item, value)}),
+    {placeholder: t('E.g. a red bikini; a black suit and tie')}), item.photo ? t('Worn instead of the clothes of her photo; the face stays hers') : t('What she wears in the realistic picture')));
+  const clothesInput = h('input', {type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+    const file = clothesInput.files?.[0];
+    if (!file) return;
+    try { changeObject(item, {clothes_photo: (await api.uploadPlate(state.scene.id, file)).src}); renderInspector(); } catch (error) { fail(error); }
+  }});
+  panel.append(fieldRow(t('Photo of the clothes'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    item.clothes_photo ? h('img', {src: api.fileUrl(state.scene.id, item.clothes_photo), alt: '', style: 'max-height:72px;border-radius:4px'}) : null, clothesInput,
+    h('button', {class: 'plain small', type: 'button', onclick: () => clothesInput.click()}, item.clothes_photo ? t('Another…') : t('Choose…')),
+    item.clothes_photo ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {clothes_photo: ''}); renderInspector(); }}, t('Remove')) : null),
+    item.photo ? t('The clothes alone, or someone wearing them: only the clothes are taken') : t('Needs a real photo of the person too: then she wears these clothes')));
   // v222: a real human body (MakeHuman's, CC0) instead of the mannequin, with its build
   panel.append(fieldRow(t('Realistic body'), h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: !!item.human,
     onchange: (event) => {
@@ -2131,6 +2154,8 @@ function personOn(target, person) {
 
 // v223: the clothes, shoes and hair of a realistic body, from the words that describe the person (none said: plain everyday clothes)
 const OUTFIT_WORDS = [
+  ['swim', 'bikini', 'bikini|biquini|biquinis|bikinis'],  // v299: swimwear
+  ['swim', 'swimsuit', 'banyador|bañador|traje de baño|swimsuit|swimming costume|swim trunks|trunks|speedo'],
   ['bottom', 'shorts', 'pantalons curts|pantalón corto|pantalones cortos|shorts|bermudes|bermudas'],
   ['bottom', 'longskirt', 'faldilla llarga|falda larga|long skirt|maxi'],
   ['bottom', 'skirt', 'faldilla|falda|skirt|minifaldilla|minifalda'],
@@ -2170,6 +2195,17 @@ function ageFrom(text, body) {
   return {age, girl};
 }
 
+// v299: clothes written as swimwear dress the realistic body for it (other clothes leave its outfit as it is)
+function swimOutfit(item, text) {
+  if (!item.human || !/(?<!\p{L})(bikini|biquini|bikinis|biquinis|banyador|bañador|swimsuit|trunks)(?!\p{L})/iu.test(text || '')) return {};
+  const found = outfitFrom(text, item.body === 'woman' || item.girl ? 'woman' : 'man');
+  const outfit = {...(item.outfit || {})};
+  for (const key of ['top', 'bottom', 'shoes', 'top_color', 'bottom_color']) {
+    if (found[key] !== undefined) outfit[key] = found[key]; else delete outfit[key];
+  }
+  return {outfit};
+}
+
 function outfitFrom(text, body) {
   const outfit = {top: 'tshirt', bottom: 'trousers', shoes: true, hair: body === 'woman' ? 'long' : 'short'};
   const words = (text || '').toLowerCase().split(/[^\p{L}-]+/u).filter(Boolean);
@@ -2195,6 +2231,14 @@ function outfitFrom(text, body) {
       else { outfit.top = 'tank'; outfit.bottom = 'longskirt'; if (colour) outfit.top_color = outfit.bottom_color = colour; }
       continue;
     }
+    if (part === 'swim') {  // a bikini; a woman's swimsuit in one piece, a man's or a boy's swimming trunks
+      const man = body === 'man';
+      outfit.top = value === 'bikini' ? 'bikini' : man ? 'none' : 'swimsuit';
+      outfit.bottom = value === 'bikini' ? 'briefs' : man ? 'shorts' : 'none';
+      outfit.shoes = false;
+      if (colour) { outfit.top_color = colour; outfit.bottom_color = colour; }
+      continue;
+    }
     if (part === 'shoes') { outfit.shoes = true; if (colour) outfit.shoes_color = colour; continue; }
     outfit[part] = value;
     if (colour) outfit[`${part}_color`] = colour;
@@ -2210,7 +2254,11 @@ function outfitFrom(text, body) {
 function personDialog() {
   const said = h('textarea', {class: 'field', style: 'min-height:56px', placeholder: t('E.g. a woman sitting on the desk chair; a man standing by the window; a child lying on the sofa')});
   const looks = h('textarea', {class: 'field', style: 'min-height:48px', placeholder: t('What the realistic picture should show: age, clothes, hair')});
-  let body = 'woman', pose = 'stand', photo = null, poseChosen = false;
+  const clothes = h('input', {type: 'text', class: 'field', placeholder: t('E.g. a red bikini; a black suit and tie')});  // v299
+  let body = 'woman', pose = 'stand', photo = null, poseChosen = false, clothesPhoto = null;
+  const clothesPreview = h('img', {hidden: true, style: 'max-height:90px;border-radius:6px;margin-top:6px', alt: ''});
+  const clothesInput = h('input', {type: 'file', accept: 'image/*', onchange: () => {
+    clothesPhoto = clothesInput.files?.[0] || null; clothesPreview.src = clothesPhoto ? URL.createObjectURL(clothesPhoto) : ''; clothesPreview.hidden = !clothesPhoto; }});
   const bodyChips = h('div', {class: 'chips'});
   const poseSelect = h('select', {onchange: () => { pose = poseSelect.value; poseChosen = true; }}, POSES.map((key) => h('option', {value: key}, POSE_LABELS[key])));
   // v296: a pose the list does not have, from the sentence itself (a person drawn in it, its pose read by SAM 3D Body)
@@ -2242,9 +2290,12 @@ function personDialog() {
       place.position[1] = round(Math.max(target.position?.[1] || 0, point[1] > (target.position?.[1] || 0) + 0.3 ? target.position[1] : point[1]), 3);
     }
     if (given) place = {...place, ...given};  // v288: where a sentence put her in a background photo
-    let path = '';
+    let path = '', clothesPath = '';
     if (photo) {
       try { path = (await api.uploadPlate(state.scene.id, photo)).src; } catch (error) { fail(error); }
+    }
+    if (clothesPhoto) {
+      try { clothesPath = (await api.uploadPlate(state.scene.id, clothesPhoto)).src; } catch (error) { fail(error); }
     }
     const count = state.scene.objects.filter((item) => item.type === 'figure').length + 1;
     const name = (said.value.trim().split(/[,.;]/)[0] || t('Person {count}', {count})).slice(0, 60);
@@ -2253,7 +2304,8 @@ function personDialog() {
     const female = grown === 'woman' || (grown === 'child' && girl);
     const extra = {name, body: grown, height: age !== null ? typicalHeight(age, female) : BODY_HEIGHTS[grown], pose: place.pose, lift: place.lift,
       description: looks.value.trim(), photo: path, human: true, age: age ?? undefined, girl: grown === 'child' ? girl : undefined,
-      outfit: outfitFrom(`${said.value} ${looks.value}`, female ? 'woman' : 'man'),
+      clothes: clothes.value.trim(), clothes_photo: clothesPath,
+      outfit: outfitFrom(`${said.value} ${looks.value} ${clothes.value}`, female ? 'woman' : 'man'),
       position: place.position, room: target?.room || state.activeRoom || '', level: target?.level ?? currentLevel()};
     const data = addObject('figure', extra);
     if (place.rotation) changeObject(data, {rotation: place.rotation});
@@ -2369,7 +2421,9 @@ function personDialog() {
       h('label', {class: 'check', title: t('When the sentence describes a pose the list does not have (leaning on the railing with one elbow, taking a photo with the phone…), a person is drawn in it and SAM 3D Body reads the pose: the figure takes it a few seconds later.')},
         wordsPose, t('Any other pose, from the sentence')),
       fieldRow(t('Looks'), looks, t('In English is best')),
-      fieldRow(t('Real photo of the person'), h('div', {}, photoInput, preview), t('Kept with her and given to the realistic picture as her face and clothes')),
+      fieldRow(t('Real photo of the person'), h('div', {}, photoInput, preview), t('Kept with her and given to the realistic picture as her face (and her clothes, unless you choose others)')),
+      fieldRow(t('Clothes'), clothes, t('Optional: what she wears instead of the clothes of her photo')),
+      fieldRow(t('Photo of the clothes'), h('div', {}, clothesInput, clothesPreview), t('Optional: the clothes alone, or someone wearing them')),
       found,
       h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: () => closeDialog()}, t('Cancel')),
         h('button', {class: 'plain', onclick: clickWhere}, t('Click where on the 3D…')),
@@ -5980,6 +6034,100 @@ function frameMenu(event, frame) {
   ]);
 }
 
+// v300 (the user, after PortraitOrbit and Dessindai): the portrait studio of one figure (studio.js)
+function studioDialog(item) {
+  const entry = stage.objects.get(item.id);
+  if (!entry?.node) { toast(t('This figure is not in the set yet.'), 'error'); return; }
+  const host = h('div', {class: 'studio-view'});
+  const studio = new Studio(host, entry.node, {width: 640, height: 800});
+  const VIEW_LABELS = {front: t('Front view'), three_quarter: t('¾ right'), profile: t('Profile right'), back: t('Back view'), three_quarter_left: t('¾ left'), profile_left: t('Profile left')};
+  const MODE_LABELS = {real: t('As it is'), clay: t('White clay'), wire: t('Wireframe'), skeleton: t('Skeleton')};
+  const BACKDROP_LABELS = {grey: t('Grey'), white: t('White'), black: t('Black'), green: t('Green (to cut out)')};
+  const chips = (key, labels) => {
+    const row = h('div', {class: 'chips'});
+    const draw = () => row.replaceChildren(...Object.entries(labels).map(([value, label]) =>
+      h('button', {type: 'button', class: studio.state[key] === value ? 'on' : '', onclick: () => { studio.set({[key]: value}); draw(); }}, label)));
+    draw();
+    return row;
+  };
+  const lens = h('select', {onchange: () => studio.set({lens: +lens.value})}, [24, 35, 50, 85, 135].map((mm) => h('option', {value: mm, selected: mm === studio.state.lens}, `${mm} mm`)));
+  const range = (key, min, max) => h('input', {type: 'range', min, max, step: 1, value: studio.state[key], oninput: (event) => studio.set({[key]: +event.target.value})});
+  const check = (key, label) => h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: studio.state[key], onchange: (event) => studio.set({[key]: event.target.checked})}), label);
+  const allModes = h('input', {type: 'checkbox'});
+  const safe = (text) => String(text || 'figure').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'figure';
+  const saveBlob = (blob, name) => {
+    const link = h('a', {href: URL.createObjectURL(blob), download: name});
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+  };
+  const saveOne = async () => saveBlob(await studio.picture(), `${safe(item.name)}_${studio.state.view}_${studio.state.mode}.png`);
+  const saveAll = async (button) => {
+    button.disabled = true;
+    const before = {view: studio.state.view, mode: studio.state.mode};
+    try {
+      const files = [];
+      for (const mode of allModes.checked ? Object.keys(MODE_LABELS) : [studio.state.mode]) {
+        for (const view of Object.keys(VIEW_LABELS)) {
+          studio.set({view, mode});
+          files.push({name: `${safe(item.name)}_${view}_${mode}.png`, blob: await studio.picture()});
+        }
+      }
+      saveBlob(await zipFiles(files), `${safe(item.name)}_views.zip`);
+      toast(t('{count} pictures saved in one zip.', {count: files.length}));
+    } catch (error) { fail(error); } finally {
+      studio.set(before);
+      button.disabled = false;
+    }
+  };
+  const allButton = h('button', {type: 'button', class: 'plain', onclick: (event) => saveAll(event.currentTarget)}, t('Save every view (zip)'));
+  const dialog = openDialog(h('h3', {}, t('Portrait studio: {name}', {name: item.name})),
+    h('div', {class: 'studio'},
+      host,
+      h('div', {class: 'studio-controls'},
+        fieldRow(t('View'), chips('view', VIEW_LABELS)),
+        fieldRow(t('Framing'), chips('framing', {body: t('Whole body'), head: t('Head and shoulders')})),
+        fieldRow(t('How it looks'), chips('mode', MODE_LABELS)),
+        fieldRow(t('Backdrop'), chips('backdrop', BACKDROP_LABELS)),
+        fieldRow(t('Lens'), lens),
+        fieldRow(t('Light from'), range('light', -180, 180), t('Degrees round her, 0 = from the front')),
+        fieldRow(t('Light height'), range('lightHeight', 5, 85)),
+        h('div', {class: 'row', style: 'gap:14px;flex-wrap:wrap'}, check('rim', t('Rim light')), check('floor', t('Shadow on the floor'))),
+        h('p', {class: 'note'}, t('Drag to turn round her, scroll to come closer. The figure is as it stands in the set: change its pose there and open the studio again.')),
+        h('label', {class: 'check'}, allModes, t('Every view in every way of seeing it (24 pictures)')))),
+    h('div', {class: 'buttons'},
+      h('button', {type: 'button', class: 'plain', onclick: saveOne}, t('Save this view')), allButton,
+      h('button', {type: 'button', class: 'primary', onclick: closeDialog}, t('Close'))));
+  dialog.addEventListener('close', () => studio.dispose(), {once: true});
+}
+
+// v300: the poses the user keeps (the server's poses.json), for any figure of any set
+async function myPosesMenu(anchor, item) {
+  let poses = [];
+  try { poses = (await api.myPoses()).poses || []; } catch (error) { fail(error); return; }
+  if (!poses.length) { toast(t('No poses kept yet: pose a figure and press «Keep this pose…».')); return; }
+  popover(anchor, [...poses.map((pose) => [pose.name, () => changeObject(item, {pose: pose.pose || 'stand', joints: pose.joints || {}, lift: pose.lift || 0, pose_photo: ''})]),
+    [t('Forget one…'), () => popover(anchor, poses.map((pose) => [`✕ ${pose.name}`, async () => {
+      try { await api.forgetPose(pose.name); toast(t('«{name}» forgotten.', {name: pose.name})); } catch (error) { fail(error); }
+    }]))]]);
+}
+
+function savePoseDialog(item) {
+  const name = h('input', {type: 'text', class: 'field', value: item.name && !/^Figure \d+$/.test(item.name) ? item.name : '', placeholder: t('E.g. leaning on the railing')});
+  const go = async () => {
+    if (!name.value.trim()) { toast(t('Give it a name.'), 'error'); return; }
+    try {
+      await api.keepPose({name: name.value.trim(), pose: item.pose || 'stand', joints: item.joints || {}, lift: item.lift || 0});
+      closeDialog();
+      toast(t('Pose kept: «Use one…» puts it on any figure.'));
+    } catch (error) { fail(error); }
+  };
+  openDialog(h('h3', {}, t('Keep this pose')), fieldRow(t('Name'), name),
+    h('div', {class: 'buttons'}, h('button', {type: 'button', class: 'plain', onclick: closeDialog}, t('Cancel')), h('button', {type: 'button', class: 'primary', onclick: go}, t('Keep it'))));
+  name.focus();
+}
+
 function download(path) {
   if (!path) return;
   const link = h('a', {href: api.fileUrl(state.scene.id, path), download: path.split('/').pop()});
@@ -7381,6 +7529,14 @@ function pictureList(numbers) {
 // The prompt, in English (H3-Image follows English best). <Picture 1> is the clay frame; references follow in their order.
 // The first pass of the structured mode: Z-Image draws a photo following the frame's depth map, so it only needs what things look like.
 // What a figure is, in the prompts: the mannequin's body (frames captured before bodies existed say "person").
+// v299: the clothes a figure wears, written in its inspector (as it is now, so no new capture is needed); '' when not said
+function clothesOf(figure) {
+  const now = (state.scene?.objects || []).find((item) => item.id === figure?.id);
+  return String((now ? now.clothes : figure?.clothes) || '').trim().replace(/\.$/, '');
+}
+const wearing = (figure, fromPhoto = false) => clothesOf(figure) ? `, wearing ${clothesOf(figure)}${fromPhoto ? ' instead of the clothes in that photo' : ''}` : '';
+const sameAsPhoto = (figure) => clothesOf(figure) ? `the same face, hair and body, wearing ${clothesOf(figure)} instead of the clothes in that photo` : 'the same face, hair, body and clothes';
+
 const personWord = (figure) => ({man: 'man', woman: 'woman', child: 'child'})[figure.body] || 'person';
 
 function structurePrompt(frame, look) {
@@ -7420,8 +7576,8 @@ function realisticPrompt(frame, references, look, fromPhoto = false, turned = fa
     const reference = numbered.find((entry) => entry.kind === 'person' && entry.figure === figure.id);
     const place = sameSide(figure) ? `${where(figure.x)}, ${figure.distance < 4 ? 'nearer the camera' : 'further back'}` : where(figure.x);
     const description = figure.description ? ` (${figure.description})` : '';
-    if (reference) lines.push(`The figure ${place}, facing ${figure.facing.replace('in profile', 'sideways')}, is the person in <Picture ${reference.picture}>${figure.name ? `, ${figure.name}` : ''}: the same face, hair, body and clothes${description}.`);
-    else lines.push(`The figure ${place} is a real ${personWord(figure)}${description || (figure.name ? `, ${figure.name}` : '')}.`);
+    if (reference) lines.push(`The figure ${place}, facing ${figure.facing.replace('in profile', 'sideways')}, is the person in <Picture ${reference.picture}>${figure.name ? `, ${figure.name}` : ''}: ${sameAsPhoto(figure)}${description}.`);
+    else lines.push(`The figure ${place} is a real ${personWord(figure)}${description || (figure.name ? `, ${figure.name}` : '')}${wearing(figure)}.`);
   }
   for (const reference of numbered.filter((entry) => entry.kind === 'person' && !visible.some((figure) => figure.id === entry.figure))) {
     lines.push(`The person in <Picture ${reference.picture}>${reference.note ? ` (${reference.note})` : ''} appears in the scene, with the same face, hair, body and clothes.`);
@@ -7463,7 +7619,7 @@ function photoEditPrompt(frame, references, look, turned = false, scanColours = 
   const visible = (frame.figures || []).filter((figure) => figure.visible);
   for (const reference of numbered.filter((entry) => entry.kind === 'person')) {
     const figure = visible.find((entry) => entry.id === reference.figure);
-    lines.push(figure ? `The ${figureLabel(frame, figure).slice(4)} becomes the person in <Picture ${reference.picture}>: the same face, hair, body and clothes, in the same pose and place.`
+    lines.push(figure ? `The ${figureLabel(frame, figure).slice(4)} becomes the person in <Picture ${reference.picture}>: ${sameAsPhoto(figure)}, in the same pose and place.`
       : `The person in <Picture ${reference.picture}>${reference.note ? ` (${reference.note})` : ''} appears in the scene, with the same face, hair, body and clothes.`);
   }
   for (const reference of numbered.filter((entry) => entry.kind === 'object')) lines.push(`The ${reference.note || 'object'} looks exactly like the one in <Picture ${reference.picture}>.`);
@@ -7499,13 +7655,13 @@ function restorePrompt(frame, references, look, model, peopleLater = false) {
   } else if (visible.length) lines.push(`Each grey mannequin in ${tag(1)} is a real person in exactly the same pose, place, size and direction: ${visible.length} ${visible.length > 1 ? 'people' : 'person'} in all, no more and no fewer.`);
   for (const reference of numbered.filter((entry) => entry.kind === 'person')) {
     const figure = visible.find((entry) => entry.id === reference.figure);
-    lines.push(figure ? `The grey mannequin of ${figureLabel(frame, figure)} becomes the person in ${tag(reference.picture)}: the same face, hair, skin and build, in that same pose and place${figure.description ? ` (${figure.description})` : ''}.`
+    lines.push(figure ? `The grey mannequin of ${figureLabel(frame, figure)} becomes the person in ${tag(reference.picture)}: the same face, hair, skin and build, in that same pose and place${figure.description ? ` (${figure.description})` : ''}${wearing(figure, true)}.`
       : `The person in ${tag(reference.picture)}${reference.note ? ` (${reference.note})` : ''} appears in the scene, with the same face, hair, body and clothes.`);
   }
   for (const figure of visible.filter((entry) => !(peopleLater && frame.mask) && !numbered.some((reference) => reference.kind === 'person' && reference.figure === entry.id))) {
     const pose = POSE_DETAILS[(frame.snapshot?.objects || []).find((item) => item.id === figure.id)?.pose];
     const look = gazeWords(frame, figure);
-    lines.push(`The grey mannequin of ${figureLabel(frame, figure)} is a real ${personWord(figure)}${figure.description ? ` (${figure.description})` : ''}${pose || look ? `, ${[pose, look].filter(Boolean).join(', ')}` : ''}${peopleLater ? ', with a natural, plain look' : ''}.`);
+    lines.push(`The grey mannequin of ${figureLabel(frame, figure)} is a real ${personWord(figure)}${figure.description ? ` (${figure.description})` : ''}${wearing(figure)}${pose || look ? `, ${[pose, look].filter(Boolean).join(', ')}` : ''}${peopleLater ? ', with a natural, plain look' : ''}.`);
   }
   for (const reference of numbered.filter((entry) => entry.kind === 'object')) lines.push(`The ${reference.note || 'object'} looks exactly like the one in ${tag(reference.picture)}.`);
   const styles = numbered.filter((entry) => entry.kind === 'style');
@@ -7527,20 +7683,20 @@ function peoplePrompt(frame, people, model, mannequins = true) {
       const figure = visible.find((entry) => entry.id === reference.figure);
       const pose = POSE_DETAILS[(frame.snapshot?.objects || []).find((item) => item.id === figure?.id)?.pose];
       const look = figure ? [limbWords(figure), gazeWords(frame, figure)].filter(Boolean).join(', ') : '';
-      masked.push(figure ? `The ${mannequins ? 'grey mannequin of the ' : ''}${figureLabel(frame, figure).slice(4)}${pose || look ? `, ${[pose, look].filter(Boolean).join(', ')},` : ''} becomes a real ${personWord(figure)}: the person in ${tag(index + 3)}, with the same face, hair, skin and build${figure.description ? ` (${figure.description})` : ''}, in exactly the ${mannequins ? 'mannequin’s' : 'same'} pose, place, size and direction.`
+      masked.push(figure ? `The ${mannequins ? 'grey mannequin of the ' : ''}${figureLabel(frame, figure).slice(4)}${pose || look ? `, ${[pose, look].filter(Boolean).join(', ')},` : ''} becomes a real ${personWord(figure)}: the person in ${tag(index + 3)}, with the same face, hair, skin and build${figure.description ? ` (${figure.description})` : ''}${wearing(figure, true)}, in exactly the ${mannequins ? 'mannequin’s' : 'same'} pose, place, size and direction.`
         : `The person in ${tag(index + 3)}${reference.note ? ` (${reference.note})` : ''} is one of the people there, with the same face, hair and skin.`);
     });
     masked.push('Each person is whole, from head to feet, as long as the mannequin, and on top of the bed, seat or floor, never under the covers. Their legs and arms lie exactly along the mannequin’s, and their hands and feet end where the mannequin’s do. Where the mannequin was and the person is not, show only the bed, seat or floor, clean, with no trace of the mannequin. Blend the light and the shadows around each person naturally. Photorealistic, natural skin, no text, no watermark.');
     return masked.join('\n');
   }
-  const lines = [`Edit ${tag(1)}, a photo. Keep everything else exactly as it is: the room, the framing, the light, and every person's pose, place, size, direction and clothes. Add no one and remove no one.`,
+  const lines = [`Edit ${tag(1)}, a photo. Keep everything else exactly as it is: the room, the framing, the light, and every person's pose, place, size, direction and clothes${people.some((reference) => clothesOf(visible.find((entry) => entry.id === reference.figure))) ? ' (except the clothes said below)' : ''}. Add no one and remove no one.`,
     'Only change who the people are.'];
   lines.push(`Every person or mannequin in ${tag(1)} keeps exactly its pose, limb by limb: the angle of the head, the torso, the arms, the hands and the legs, and where it looks. If ${tag(1)} still shows grey mannequins, each becomes a real person in exactly that pose; do not stand them up, sit them up or turn them towards the camera.`);
   people.forEach((reference, index) => {
     const figure = visible.find((entry) => entry.id === reference.figure);
     const pose = POSE_DETAILS[(frame.snapshot?.objects || []).find((item) => item.id === figure?.id)?.pose];
     const look = figure ? [limbWords(figure), gazeWords(frame, figure)].filter(Boolean).join(', ') : '';
-    lines.push(figure ? `The ${figureLabel(frame, figure).slice(4)} in ${tag(1)}${pose || look ? `, ${[pose, look].filter(Boolean).join(', ')},` : ''} becomes the person in ${tag(index + 2)}: the same face, hair, skin and build${figure.description ? ` (${figure.description})` : ''}, in that exact pose.`
+    lines.push(figure ? `The ${figureLabel(frame, figure).slice(4)} in ${tag(1)}${pose || look ? `, ${[pose, look].filter(Boolean).join(', ')},` : ''} becomes the person in ${tag(index + 2)}: the same face, hair, skin and build${figure.description ? ` (${figure.description})` : ''}${wearing(figure, true)}, in that exact pose.`
       : `The person in ${tag(index + 2)}${reference.note ? ` (${reference.note})` : ''} is one of the people in ${tag(1)}, with the same face, hair and skin.`);
   });
   lines.push('Each face appears once. Photorealistic, natural skin, no text, no watermark.');

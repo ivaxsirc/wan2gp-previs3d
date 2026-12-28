@@ -169,10 +169,22 @@ Select the scan and, in the right panel:
 - **Like in a photo…**: the figure copies the pose of a person in a photo (arms, legs, back, head and hands).
 - **Motion from a video**: the figure moves like the person in a short video; the slider chooses the moment shown.
 - **Realistic body**: a real human body instead of the mannequin, with age, weight, muscle, clothes, hair and shoes.
-  The clothes are a guide: the realistic picture draws the real clothes from the description and the photo.
+  The clothes include a **bikini** and a **swimsuit**. They are a guide: the realistic picture draws the real clothes from
+  **Clothes**, **Looks** and the photos.
 - **Real photo**: a photo of the actual person. In the realistic picture that person is drawn from the photo (face, hair,
   clothes) in the figure's pose.
+- **Clothes** and **Photo of the clothes**: to dress the person in other clothes than in their photo. The face is still the one of
+  the real photo, and the clothes are the ones you write (*a red bikini*, *a black suit and tie*) or the ones in a photo (the garment
+  alone or someone wearing it: only the clothes are taken). If you write a bikini or a swimsuit, the realistic body is dressed so too.
+  You can also set them straight away in «A person, described».
 - **3D character → Make the character**: a 3D character made from photos of someone, put on the figure.
+- **My poses**: **Keep this pose…** keeps the figure's pose with a name, and **Use one…** puts it on any figure of any set.
+- **Portrait studio → Open the studio…**: the figure alone, as it stands in the set, on a studio backdrop.
+  - **View**: front, ¾ (right or left), profile (right or left) or back, with one click; drag to turn round it.
+  - **Framing**: the whole body, or head and shoulders.
+  - **How it looks**: as it is, white clay, wireframe or skeleton (the left side in blue, the right in red).
+  - **Backdrop** grey, white, black or green (to cut out), the **lens**, where the light comes from and how high, the rim light and the shadow.
+  - **Save this view**, or **Save every view (zip)**: the six views at once (or 24, in every way of seeing it), to use as references.
 
 **People** (at the top) is the cast: give a photo of each person and Deepy gives each figure its photo.
 

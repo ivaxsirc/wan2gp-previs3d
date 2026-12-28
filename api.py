@@ -245,6 +245,19 @@ def create_app(service) -> FastAPI:
             raise HTTPException(404)
         return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
+    # v300: the poses the user keeps, for any figure of any set
+    @app.get("/api/poses")
+    def my_poses():
+        return {"poses": service.my_poses()}
+
+    @app.post("/api/poses")
+    def keep_pose(request: dict):
+        return {"poses": service.keep_pose(request)}
+
+    @app.delete("/api/poses")
+    def forget_pose(name: str):
+        return {"poses": service.forget_pose(name)}
+
     @app.get("/api/guide")
     def guide(language: str = "ca"):
         # v297: the user's guide, GUIA.md (Catalan) or GUIDE.md (English), shown by the «Guia» button

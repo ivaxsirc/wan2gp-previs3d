@@ -230,3 +230,4 @@ TripoSG), the reconstruction model, the structure model (Z-Image ControlNet) and
 three.js (MIT) is included under `web/vendor/three/`.
 
 - **WinkyUpscaler 2** (faithful ×2/×4 enlarging): network `winkynet.py` by Luca Castelli (zyromay / Winky, https://getwinky.me), Apache-2.0; its weights are downloaded apart from Models.
+- **LivePortrait** («Retouch the face»): the human part of https://github.com/KwaiVGI/LivePortrait in `liveportrait/` (MIT, Kuaishou), used by `faceedit.py`; its weights are downloaded apart from Models. Its face detector (insightface's SCRFD, `det_10g.onnx`) is for non-commercial use.

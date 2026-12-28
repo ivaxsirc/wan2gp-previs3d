@@ -1,7 +1,7 @@
 {
   "name": "Previs 3D",
   "author": "",
-  "version": "300",
+  "version": "302",
   "description": "Lay out a clay set from a prompt, edit it in 3D, capture frames from its cameras and make them realistic for Showrunner shots.",
   "type": "app",
   "date": "",

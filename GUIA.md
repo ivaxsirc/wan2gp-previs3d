@@ -179,6 +179,10 @@ Selecciona l'escaneig i, a l'inspector:
   que la porta: només se n'agafa la roba). Si escrius un biquini o un banyador, el cos realista també es vesteix així.
   També ho pots posar directament a «Una persona, descrita».
 - **Personatge 3D → Fes el personatge**: un personatge 3D fet a partir de fotos d'algú, posat sobre la figura.
+- **Expressió**: neutra, somriu, somriure ample, riu, sorpresa, morrets, arrufa les celles, trista, enfadada, ulls entretancats,
+  celles amunt, ulls tancats o arrufa el nas, o escrita amb les teves paraules. Surt a la imatge realista (la cara 3D no canvia).
+- **Mirada**: cap on mira el cap, o a la càmera.
+- **Gira el cap**, **Cap amunt o avall** i **Inclina el cap**: tres lliscadors per moure el cap sense haver de fer servir **P**.
 - **Les meves postures**: **Desa aquesta postura…** guarda la postura de la figura amb un nom, i **Fes-ne servir una…** la posa a
   qualsevol figura de qualsevol plató.
 - **Estudi de retrat → Obre l'estudi…**: la figura sola, tal com està al plató, sobre un fons d'estudi.
@@ -226,6 +230,11 @@ Sobre una imatge realista:
   Si busques «taula» i en surten tres, **Assigna-les totes** dona a cada objecte la seva.
 - **Afinar i ampliar**: **Només afina aquesta** (més nitidesa) o **Només amplia aquesta ×2/×4, fidel (WinkyUpscaler)**,
   que fa la imatge més gran sense inventar res.
+- **Retoca la cara** (cal baixar LivePortrait a **Models → Cares amb lliscadors**): mou la cara de la mateixa imatge amb lliscadors.
+  Si hi ha més d'una persona, clica la cara que vols. Pots girar una mica el cap, obrir o tancar els ulls, picar l'ullet, moure
+  les celles i la mirada, obrir la boca, somriure, ensenyar les dents o fer morrets; els botons (somriu, sorpresa, ulls tancats…)
+  hi posen un punt de partida. La pell i els ulls continuen sent els de la imatge. **Abans** (mantingues-lo premut) la mostra com
+  era, i **Desa-la com a versió nova** la guarda. Els girs petits queden millor; per girar molt el cap, gira el de la figura.
 - **Retoca-la a WanDini**: obre la imatge a WanDini (WanGP 24) per girar-hi un objecte en 3D o retocar-la.
 - **Fes una altra versió**, compara versions amb el lliscador, **Desa aquesta imatge** o **Desa tots els passos**.
 
@@ -241,6 +250,7 @@ i ja queden a la carpeta que toca de WanGP:
 
 - **LoRA Anything2Real**: imatges més fotogràfiques amb el Qwen Image Edit.
 - **LoRA de PoseStudio** i **AnyAngle**: persones a partir de la seva foto, en qualsevol postura.
+- **LivePortrait** (Cares amb lliscadors): per a **Retoca la cara**. Uns 500 MB.
 - **WinkyUpscaler 2** (Ampliar sense inventar): ×2 o ×4 fidel per a fotos de càmera, escanejos i imatges realistes.
 
 Els altres models (Grog3D, MoGe-2, SAM 3, SAM 3D Body, Qwen…) els descarrega WanGP la primera vegada que es fan servir.

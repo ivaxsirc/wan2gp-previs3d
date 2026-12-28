@@ -1,0 +1,197 @@
+"""v302 (the user: «in close shots the facial expressions matter a lot; turning the face, closing the eyes… by prompt is very hard for the
+AI»): a face in a realistic picture posed with sliders, by LivePortrait (KwaiVGI, MIT: liveportrait/LICENSE). The picture's own face is
+moved: its skin, eyes and wrinkles stay; the head turns a little, the eyes open or close, the brows, the gaze, the lips and the smile move.
+
+The face is found by SCRFD (insightface's detector, det_10g.onnx: its models are for non-commercial use) and its 203 points by
+LivePortrait's landmark.onnx; the face crop is posed by LivePortrait's networks and pasted back into the picture with its mask.
+The sliders are the ones of LivePortrait's own image retargeting (src/gradio_pipeline.py), with the same ranges."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+# The weights, from LivePortrait's Hugging Face repository (KwaiVGI/LivePortrait), relative to the folder they are kept in
+FILES = {
+    "appearance_feature_extractor.pth": "liveportrait/base_models/appearance_feature_extractor.pth",
+    "motion_extractor.pth": "liveportrait/base_models/motion_extractor.pth",
+    "spade_generator.pth": "liveportrait/base_models/spade_generator.pth",
+    "warping_module.pth": "liveportrait/base_models/warping_module.pth",
+    "stitching_retargeting_module.pth": "liveportrait/retargeting_models/stitching_retargeting_module.pth",
+    "landmark.onnx": "liveportrait/landmark.onnx",
+    "det_10g.onnx": "insightface/models/buffalo_l/det_10g.onnx",
+}
+REPO = "https://huggingface.co/KwaiVGI/LivePortrait/resolve/main/"
+
+# name: (low, high, neutral) — LivePortrait's own ranges. "eyes" and "lips" are the open ratios: their neutral is the face's own.
+SLIDERS = {
+    "pitch": (-15.0, 15.0, 0.0), "yaw": (-25.0, 25.0, 0.0), "roll": (-15.0, 15.0, 0.0),
+    "eyes": (0.0, 0.8, None), "lips": (0.0, 0.8, None),
+    "smile": (-0.3, 1.3, 0.0), "wink": (0.0, 39.0, 0.0), "eyebrow": (-30.0, 30.0, 0.0),
+    "gaze_x": (-30.0, 30.0, 0.0), "gaze_y": (-63.0, 63.0, 0.0),
+    "pout": (-0.09, 0.09, 0.0), "purse": (-20.0, 15.0, 0.0), "grin": (0.0, 15.0, 0.0), "open": (-90.0, 120.0, 0.0),
+}
+
+
+def missing(folder: Path) -> list[str]:
+    return [name for name in FILES if not (folder / FILES[name]).is_file()]
+
+
+@dataclass
+class Face:
+    box: list[float]          # x0, y0, x1, y1 in the picture's pixels
+    score: float
+    kps: np.ndarray           # the detector's 5 points
+
+
+@dataclass
+class Prepared:
+    picture: np.ndarray       # the whole picture, RGB
+    crop_m_c2o: np.ndarray
+    mask: np.ndarray
+    feature: Any
+    kp_source: Any
+    info: dict
+    lmk: np.ndarray
+    eyes: float               # the face's own eyes-open ratio
+    lips: float               # and lip-open ratio
+
+
+class FaceEditor:
+    def __init__(self, folder: Path, device: str | None = None):
+        import onnxruntime
+        import torch
+        from .liveportrait.config.inference_config import InferenceConfig
+        from .liveportrait.live_portrait_wrapper import LivePortraitWrapper
+        from .liveportrait.scrfd import SCRFD
+        from .liveportrait.utils.human_landmark_runner import LandmarkRunner
+        self.folder = Path(folder)
+        gone = missing(self.folder)
+        if gone:
+            raise FileNotFoundError(f"LivePortrait's weights are missing: {', '.join(gone)}")
+        cuda = torch.cuda.is_available() if device is None else device.startswith("cuda")
+        providers = (["CUDAExecutionProvider", "CPUExecutionProvider"] if cuda and "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+                     else ["CPUExecutionProvider"])
+        path = lambda name: str(self.folder / FILES[name])
+        config = InferenceConfig(checkpoint_F=path("appearance_feature_extractor.pth"), checkpoint_M=path("motion_extractor.pth"),
+                                 checkpoint_G=path("spade_generator.pth"), checkpoint_W=path("warping_module.pth"),
+                                 checkpoint_S=path("stitching_retargeting_module.pth"), flag_force_cpu=not cuda,
+                                 flag_use_half_precision=bool(cuda))
+        self.wrapper = LivePortraitWrapper(config)
+        self.detector = SCRFD(path("det_10g.onnx"), providers=providers)
+        self.detector.prepare(0 if cuda else -1, input_size=(512, 512), det_thresh=0.3)
+        self.landmarks = LandmarkRunner(ckpt_path=path("landmark.onnx"), onnx_provider="cuda" if cuda and providers[0].startswith("CUDA") else "cpu")
+        self.cache: dict[tuple, Prepared] = {}
+
+    def faces(self, picture: np.ndarray) -> list[Face]:
+        """The faces of a picture (RGB), from left to right."""
+        import cv2
+        boxes, kpss = self.detector.detect(cv2.cvtColor(picture, cv2.COLOR_RGB2BGR), max_num=0, metric="default")
+        found = [Face([float(v) for v in boxes[i, :4]], float(boxes[i, 4]), kpss[i]) for i in range(boxes.shape[0])] if kpss is not None else []
+        return sorted(found, key=lambda face: face.box[0])
+
+    def prepare(self, picture: np.ndarray, face: Face, key: tuple = ()) -> Prepared:
+        """Everything of one face that the sliders do not change, kept for the next move of a slider."""
+        if key and key in self.cache:
+            return self.cache[key]
+        import cv2
+        import torch
+        from .liveportrait.utils.crop import crop_image, prepare_paste_back
+        from .liveportrait.utils.retargeting_utils import calc_eye_close_ratio, calc_lip_close_ratio
+        lmk = self.landmarks.run(picture, np.asarray(face.kps, np.float32))  # 203 points, from the detector's 5
+        lmk = self.landmarks.run(picture, lmk)                                # once more, from a crop round those
+        crop = crop_image(picture, lmk, dsize=512, scale=2.3, vx_ratio=0.0, vy_ratio=-0.125, flag_do_rot=True)
+        small = cv2.resize(crop["img_crop"], (256, 256), interpolation=cv2.INTER_AREA)
+        source = self.wrapper.prepare_source(small)
+        with torch.no_grad():
+            info = self.wrapper.get_kp_info(source)
+            feature = self.wrapper.extract_feature_3d(source)
+            kp_source = self.wrapper.transform_keypoint(info)
+        mask = prepare_paste_back(self.wrapper.inference_cfg.mask_crop, crop["M_c2o"], dsize=(picture.shape[1], picture.shape[0]))
+        prepared = Prepared(picture=picture, crop_m_c2o=crop["M_c2o"], mask=mask, feature=feature, kp_source=kp_source, info=info, lmk=lmk,
+                            eyes=round(float(calc_eye_close_ratio(lmk[None]).mean()), 3), lips=round(float(calc_lip_close_ratio(lmk[None])[0][0]), 3))
+        if key:
+            if len(self.cache) > 6:
+                self.cache.pop(next(iter(self.cache)))
+            self.cache[key] = prepared
+        return prepared
+
+    def edit(self, prepared: Prepared, values: dict[str, float]) -> np.ndarray:
+        """The whole picture with that face posed by the sliders (as LivePortrait's execute_image_retargeting does)."""
+        import torch
+        from .liveportrait.utils.camera import get_rotation_matrix
+        from .liveportrait.utils.crop import paste_back
+        value = {name: float(values.get(name, SLIDERS[name][2] if SLIDERS[name][2] is not None else
+                                        (prepared.eyes if name == "eyes" else prepared.lips))) for name in SLIDERS}
+        for name, (low, high, _) in SLIDERS.items():
+            if name in values:  # the face's own eyes and lips stay as they are, even past the sliders' ends
+                value[name] = min(high, max(low, value[name]))
+        wrapper, device = self.wrapper, self.wrapper.device
+        info = prepared.info
+        with torch.no_grad():
+            r_s = get_rotation_matrix(info["pitch"], info["yaw"], info["roll"])
+            r_d = get_rotation_matrix(info["pitch"] + value["pitch"], info["yaw"] + value["yaw"], info["roll"] + value["roll"])
+            x_s = prepared.kp_source.to(device)
+            delta = info["exp"].clone().to(device)
+            r_new = (r_d.to(device) @ r_s.to(device).permute(0, 2, 1)) @ r_s.to(device)
+            delta = shape_face(delta, value)
+            x_d = info["scale"].to(device) * (info["kp"].to(device) @ r_new + delta) + info["t"].to(device)
+            if abs(value["eyes"] - prepared.eyes) > 1e-3:
+                x_d = x_d + wrapper.retarget_eye(x_s, wrapper.calc_combined_eye_ratio([[value["eyes"]]], prepared.lmk))
+            if abs(value["lips"] - prepared.lips) > 1e-3:
+                x_d = x_d + wrapper.retarget_lip(x_s, wrapper.calc_combined_lip_ratio([[value["lips"]]], prepared.lmk))
+            x_d = wrapper.stitching(x_s, x_d)
+            out = wrapper.warp_decode(prepared.feature, x_s, x_d)
+            face = wrapper.parse_output(out["out"])[0]
+        return paste_back(face, prepared.crop_m_c2o, prepared.picture, prepared.mask)
+
+
+def shape_face(delta, value: dict[str, float]):
+    """The expression sliders on LivePortrait's 21 implicit keypoints, as its GradioPipeline.update_delta_new_* (MIT) move them."""
+    x, y = value["gaze_x"], value["gaze_y"]
+    if x or y:
+        if x > 0:
+            delta[0, 11, 0] += x * 0.0007
+            delta[0, 15, 0] += x * 0.001
+        else:
+            delta[0, 11, 0] += x * 0.001
+            delta[0, 15, 0] += x * 0.0007
+        delta[0, 11, 1] += y * -0.001
+        delta[0, 15, 1] += y * -0.001
+        blink = -y / 2.0
+        delta[0, 11, 1] += blink * -0.001
+        delta[0, 13, 1] += blink * 0.0003
+        delta[0, 15, 1] += blink * -0.001
+        delta[0, 16, 1] += blink * 0.0003
+    smile = value["smile"]
+    if smile:
+        for joint, axis, step in ((20, 1, -0.01), (14, 1, -0.02), (17, 1, 0.0065), (17, 2, 0.003), (13, 1, -0.00275), (16, 1, -0.00275),
+                                  (3, 1, -0.0035), (7, 1, -0.0035)):
+            delta[0, joint, axis] += smile * step
+    wink = value["wink"]
+    if wink:
+        for joint, axis, step in ((11, 1, 0.001), (13, 1, -0.0003), (17, 0, 0.0003), (17, 1, 0.0003), (3, 1, -0.0003)):
+            delta[0, joint, axis] += wink * step
+    brow = value["eyebrow"]
+    if brow > 0:
+        delta[0, 1, 1] += brow * 0.001
+        delta[0, 2, 1] += brow * -0.001
+    elif brow < 0:
+        delta[0, 1, 0] += brow * -0.001
+        delta[0, 2, 0] += brow * 0.001
+        delta[0, 1, 1] += brow * 0.0003
+        delta[0, 2, 1] += brow * -0.0003
+    if value["pout"]:
+        delta[0, 19, 0] += value["pout"]
+    if value["purse"]:
+        for joint, axis, step in ((14, 1, 0.001), (3, 1, -0.0005), (7, 1, -0.0005), (17, 2, -0.0005)):
+            delta[0, joint, axis] += value["purse"] * step
+    if value["grin"]:
+        for joint, axis, step in ((20, 2, -0.001), (20, 1, -0.001), (14, 1, -0.001)):
+            delta[0, joint, axis] += value["grin"] * step
+    if value["open"]:
+        for joint, axis, step in ((19, 1, 0.001), (19, 2, 0.0001), (17, 1, -0.0001)):
+            delta[0, joint, axis] += value["open"] * step
+    return delta

@@ -1,5 +1,13 @@
 # Previs 3D: versions / versions
 
+## v302
+- **Retoca la cara** (LivePortrait, MIT). Sobre una imatge realista, el botó nou «Retoca la cara» mou la cara de la mateixa imatge amb lliscadors: cap (girar, amunt o avall, inclinar), ulls (oberts, ullet, celles, mirada horitzontal i vertical) i boca (oberta, somriure, dents, morrets, llavis, mandíbula). Els botons d'expressió (somriu, sorpresa, ulls tancats…) posen un punt de partida. Es veu en un moment, «Abans» la compara amb l'original i «Desa-la com a versió nova» la guarda. Amb diverses persones, cliques la cara. La pell, els ulls i les arrugues són els de la imatge.
+- **Models → Cares amb lliscadors**: un botó baixa LivePortrait (uns 500 MB) a la carpeta del plugin. El detector de cares (insightface) és només per a ús no comercial.
+- La guia ho explica.
+
+## v301
+- **Expressió, mirada i cap** (idea de PortraitOrbit). A l'inspector de cada figura: **Expressió** amb 13 botons (neutra, somriu, somriure ample, riu, sorpresa, morrets, arrufa les celles, trista, enfadada, ulls entretancats, celles amunt, ulls tancats, arrufa el nas) o escrita; **Mirada** (cap on mira el cap, o a la càmera); i tres lliscadors per al cap (girar, amunt o avall, inclinar), que es veuen al plató i a l'Estudi de retrat. L'expressió i la mirada van a la imatge realista, també quan la persona es redibuixa a partir de la seva foto; l'expressió escrita en català es tradueix. La cara 3D no canvia: el cos realista no té una cara que es pugui deformar.
+
 ## v300
 - **Estudi de retrat** (idea de PortraitOrbit): a l'inspector de cada figura, «Obre l'estudi…» mostra la figura sola, tal com està al plató (cos realista, roba, personatge 3D), sobre un fons d'estudi. Vistes d'un clic (de cara, ¾ dreta i esquerra, perfil dret i esquerre, d'esquena), tot el cos o cap i espatlles, i quatre maneres de veure-la: tal com és, argila blanca, filferro i esquelet. Fons gris, blanc, negre o verd, objectiu de 24 a 135 mm, llum principal que gira al seu voltant i a l'alçada que vulguis, llum de contorn i ombra. «Desa aquesta vista» o «Desa totes les vistes (zip)»: 6 imatges, o 24 en totes les maneres.
 - **Les meves postures** (idea de Dessindai): «Desa aquesta postura…» guarda la postura d'una figura amb un nom (al servidor, `poses.json`) i «Fes-ne servir una…» la posa a qualsevol figura de qualsevol plató.

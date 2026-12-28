@@ -178,6 +178,10 @@ Select the scan and, in the right panel:
   alone or someone wearing it: only the clothes are taken). If you write a bikini or a swimsuit, the realistic body is dressed so too.
   You can also set them straight away in «A person, described».
 - **3D character → Make the character**: a 3D character made from photos of someone, put on the figure.
+- **Expression**: neutral, smile, big smile, laughing, surprised, pucker, frown, sad, angry, squint, brows up, eyes closed or
+  scrunch, or in your own words. It shows in the realistic picture (the 3D face does not change).
+- **Eyes**: where the head looks, or at the camera.
+- **Head turn**, **Head nod** and **Head tilt**: three sliders to move the head without using **P**.
 - **My poses**: **Keep this pose…** keeps the figure's pose with a name, and **Use one…** puts it on any figure of any set.
 - **Portrait studio → Open the studio…**: the figure alone, as it stands in the set, on a studio backdrop.
   - **View**: front, ¾ (right or left), profile (right or left) or back, with one click; drag to turn round it.
@@ -222,6 +226,11 @@ On a realistic picture:
   If you look for "table" and three are found, **Give them all** gives each object its own.
 - **Sharpen and enlarge**: **Only sharpen this one** or **Only enlarge this one ×2/×4, faithful (WinkyUpscaler)**, which makes the
   picture bigger without inventing anything.
+- **Retouch the face** (download LivePortrait first in **Models → Faces with sliders**): move the picture's own face with sliders.
+  If there is more than one person, click the face you want. Turn the head a little, open or close the eyes, wink, move the brows
+  and the gaze, open the mouth, smile, show the teeth or pout; the buttons (smile, surprised, eyes closed…) give a starting point.
+  The skin and the eyes stay the picture's. **Before** (hold it) shows it as it was, and **Keep it as a new version** saves it.
+  Small turns look best; to turn the head a lot, turn the figure's head.
 - **Retouch in WanDini**: opens the picture in WanDini (WanGP 24) to turn an object in 3D or retouch it.
 - **Make another version**, compare versions with the slider, **Save this picture** or **Save every step**.
 
@@ -237,6 +246,7 @@ straight into the right WanGP folder:
 
 - **Anything2Real LoRA**: more photographic pictures with Qwen Image Edit.
 - **PoseStudio LoRA** and **AnyAngle**: people from their photo, in any pose.
+- **LivePortrait** (Faces with sliders): for **Retouch the face**. About 500 MB.
 - **WinkyUpscaler 2** (Faithful enlarging): faithful ×2 or ×4 for camera photos, scans and realistic pictures.
 
 The other models (Grog3D, MoGe-2, SAM 3, SAM 3D Body, Qwen…) are downloaded by WanGP the first time they are used.

@@ -122,6 +122,19 @@ export const api = {
   sharpenPlate: (id, cameraId, factor = 2, method = 'imagesr') => call('POST', `${BASE}/scenes/${id}/cameras/${cameraId}/plate-sharpen`, form({factor, method})),
   enlarge: (id, frameId, version, factor = 2) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/enlarge`, {version, factor}),  // v293
   installWinky: (id) => call('POST', `${BASE}/winky`, {scene: id}),
+  installLiveportrait: (id) => call('POST', `${BASE}/liveportrait`, {scene: id}),  // v302
+  faces: (id, frameId, version) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/faces`, {version}),
+  keepFace: (id, frameId, version, face, values) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/face`, {version, face, values, keep: true}),
+  facePreview: async (id, frameId, version, face, values) => {
+    const response = await fetch(`${BASE}/scenes/${id}/frames/${frameId}/face`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({version, face, values, keep: false})});
+    if (!response.ok) {
+      let detail = `${response.status}`;
+      try { detail = (await response.json()).detail || detail; } catch { /* not JSON */ }
+      throw new Error(detail);
+    }
+    return response.blob();
+  },
   splitScan: (id, objectId, words = '') => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/split`, form({words})),  // v281
   realismLora: () => call('GET', `${BASE}/realism-lora`),  // v280
   installRealismLora: (id) => call('POST', `${BASE}/scenes/${id}/realism-lora`),

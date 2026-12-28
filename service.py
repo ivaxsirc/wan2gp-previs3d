@@ -5132,6 +5132,18 @@ def normalized_cameras(path: Path) -> Path:
     target.write_text(json.dumps({"cameras": cameras}, indent=1), encoding="utf-8")
     return target
 
+EXPRESSION_WORDS = {"smile": "a soft closed-mouth smile", "grin": "a broad smile showing the teeth", "laugh": "laughing, the mouth open",
+                    "surprise": "surprised, the eyebrows raised and the mouth open", "pucker": "puckered lips", "frown": "frowning, the brows drawn together",
+                    "sad": "a sad face, the corners of the mouth turned down", "angry": "an angry face", "squint": "squinting",
+                    "raise": "the eyebrows raised", "closed": "the eyes closed", "scrunch": "the nose scrunched up"}
+
+
+def expression_words(expression: Any) -> str:
+    """v301: a figure's expression in words: one of the studio's (app.js EXPRESSIONS, the same words) or the user's own."""
+    said = str(expression or "").strip().rstrip(".")
+    return EXPRESSION_WORDS.get(said, "" if said == "rest" else said)
+
+
 def clothes_words(clothes: str, picture: int, tag: str) -> str:
     """v299: what a person wears instead of the clothes of their photo: the words said, and/or the clothes of a picture (only its clothes)."""
     if picture:
@@ -5217,7 +5229,7 @@ class PrevisService:
             reason, kind = client.unavailable_reason, client.deepy_type
         except RuntimeError as error:  # before the web UI has started
             reason, kind = str(error), None
-        return {"version": SERVER_VERSION, "deepy": {"available": not reason, "reason": reason, "type": kind}, "config": self.config(), "anyangle_lora": self.anyangle_lora() is not None, "pose_lora": self.pose_lora() is not None, "deepbump": self.deepbump_model() is not None, "winky": self.winky_model() is not None,
+        return {"version": SERVER_VERSION, "deepy": {"available": not reason, "reason": reason, "type": kind}, "config": self.config(), "anyangle_lora": self.anyangle_lora() is not None, "pose_lora": self.pose_lora() is not None, "deepbump": self.deepbump_model() is not None, "winky": self.winky_model() is not None, "liveportrait": self.liveportrait_ready(),
                 "difix": difix_module.installed(self.root / "models" / "difix"),
                 "plan_models": weights_module.status(self.models, _has_ultralytics()),
                 "recon_models": [{"id": key, **value} for key, value in RECON_MODELS.items()]}
@@ -5300,11 +5312,13 @@ class PrevisService:
         except Exception:
             return prompt
         for item in objects:
-            clothes = str(item.get("clothes") or "").strip().rstrip(".") if item.get("type") == "figure" else ""
-            if clothes and clothes in prompt:
-                english = self._english(job, clothes).strip().rstrip(".")
-                if english and english != clothes:
-                    prompt = prompt.replace(clothes, english)
+            if item.get("type") != "figure":
+                continue
+            for said in (str(item.get("clothes") or "").strip().rstrip("."), expression_words(item.get("expression"))):  # v301: the expression too
+                if said and said in prompt:
+                    english = self._english(job, said).strip().rstrip(".")
+                    if english and english != said:
+                        prompt = prompt.replace(said, english)
         return prompt
 
     def _generate(self, job: Job, settings: dict[str, Any], low: float = 0.0, high: float = 1.0) -> list[Path]:
@@ -11578,6 +11592,111 @@ class PrevisService:
              "urls": ["https://github.com/zyromay/WinkyUpscaler-2/raw/main/weights/WinkyUpscaler2-Detailed_x4.safetensors",
                       "https://raw.githubusercontent.com/zyromay/WinkyUpscaler-2/main/weights/WinkyUpscaler2-Detailed_x4.safetensors"]}
 
+    # v302 (the user: «in close shots the facial expressions matter a lot»): a face of a realistic picture posed with sliders (faceedit.py,
+    # LivePortrait, MIT). Its weights in models/liveportrait, downloaded from LivePortrait's Hugging Face repository.
+    def liveportrait_folder(self) -> Path:
+        return self.root / "models" / "liveportrait"
+
+    def liveportrait_ready(self) -> bool:
+        from . import faceedit
+        return not faceedit.missing(self.liveportrait_folder())
+
+    def install_liveportrait(self, scene_id: str) -> dict[str, Any]:
+        def work(job: Job):
+            import urllib.request
+            from . import faceedit
+            folder = self.liveportrait_folder()
+            gone = faceedit.missing(folder)
+            for number, name in enumerate(gone):
+                target = folder / faceedit.FILES[name]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                temporary = target.with_suffix(target.suffix + ".download")
+                try:
+                    with urllib.request.urlopen(faceedit.REPO + faceedit.FILES[name], timeout=120) as response, temporary.open("wb") as output:
+                        total, done_bytes = int(response.headers.get("Content-Length") or 0), 0
+                        while chunk := response.read(1 << 20):
+                            if job.cancelled:
+                                raise RuntimeError("Cancelled.")
+                            output.write(chunk)
+                            done_bytes += len(chunk)
+                            job.update(text=f"Downloading LivePortrait ({number + 1}/{len(gone)}): {name}, {done_bytes >> 20} MB",
+                                       progress=(number + (done_bytes / total if total else 0)) / len(gone))
+                    if total and temporary.stat().st_size != total:
+                        raise RuntimeError("the download was cut")
+                    temporary.replace(target)
+                except Exception as error:
+                    temporary.unlink(missing_ok=True)
+                    if job.cancelled:
+                        raise
+                    raise RuntimeError(f"LivePortrait's {name} could not be downloaded ({error}). Download it by hand from "
+                                       f"{faceedit.REPO}{faceedit.FILES[name]} into {target}.") from error
+            return {"path": str(folder)}
+
+        return self._start("lora", scene_id, "LivePortrait", work)
+
+    def _face_editor(self):
+        editor = self.__dict__.get("_faces")
+        if editor is None:
+            from . import faceedit
+            try:
+                editor = faceedit.FaceEditor(self.liveportrait_folder())
+            except ImportError as error:  # onnxruntime finds the faces: WanGP has it, but an older install may not
+                raise ValueError(f"LivePortrait needs the Python package onnxruntime ({error}). In WanGP's environment: "
+                                 f"pip install onnxruntime-gpu") from error
+            self.__dict__["_faces"] = editor
+        return editor
+
+    def _face_picture(self, scene_id: str, frame_id: str, version: int) -> tuple[Path, np.ndarray]:
+        from PIL import Image
+        frame = next((item for item in self.store.frames(scene_id) if item["id"] == frame_id), None)
+        if frame is None or not frame.get("realistic"):
+            raise ValueError("This frame has no realistic picture yet.")
+        versions = frame["realistic"]
+        path = self.store.resolve(scene_id, versions[version if -len(versions) <= version < len(versions) else -1])
+        with Image.open(path) as opened:
+            return path, np.asarray(opened.convert("RGB"))
+
+    def face_find(self, scene_id: str, frame_id: str, version: int) -> dict[str, Any]:
+        """The faces of a realistic version, from left to right (boxes in 0..1 of the picture), with each one's own eyes and lips."""
+        if not self.liveportrait_ready():
+            raise ValueError("Download LivePortrait first: Models → Faces with sliders.")
+        path, picture = self._face_picture(scene_id, frame_id, version)
+        height, width = picture.shape[:2]
+        with self._gpu:
+            editor = self._face_editor()
+            faces = editor.faces(picture)
+            found = []
+            for number, face in enumerate(faces):
+                prepared = editor.prepare(picture, face, key=(str(path), path.stat().st_mtime, number))
+                found.append({"box": [face.box[0] / width, face.box[1] / height, face.box[2] / width, face.box[3] / height],
+                              "score": round(face.score, 3), "eyes": prepared.eyes, "lips": prepared.lips})
+        return {"faces": found, "width": width, "height": height}
+
+    def face_edit(self, scene_id: str, frame_id: str, version: int, face: int, values: dict[str, float], keep: bool = False) -> Any:
+        """The picture with one face posed by the sliders: a JPEG to look at, or (keep) a new realistic version."""
+        from PIL import Image
+        import io
+        path, picture = self._face_picture(scene_id, frame_id, version)
+        with self._gpu:
+            editor = self._face_editor()
+            faces = editor.faces(picture)
+            if not 0 <= face < len(faces):
+                raise ValueError("That face is not in the picture.")
+            prepared = editor.prepare(picture, faces[face], key=(str(path), path.stat().st_mtime, face))
+            result = editor.edit(prepared, {key: float(value) for key, value in values.items()})
+        if not keep:
+            buffer = io.BytesIO()
+            image = Image.fromarray(result)
+            image.thumbnail((1280, 1280))
+            image.save(buffer, "JPEG", quality=90)
+            return buffer.getvalue()
+        out = self.store.folder(scene_id) / "frames" / f"{frame_id}_face_{uuid.uuid4().hex[:6]}.png"
+        Image.fromarray(result).save(out)
+        said = ", ".join(f"{key} {float(value):g}" for key, value in values.items())
+        updated = self.store.add_realistic(scene_id, frame_id, out, f"The face retouched with LivePortrait: {said}")
+        out.unlink(missing_ok=True)
+        return {"frame": frame_id, "picture": updated["realistic"][-1]}
+
     def winky_model(self) -> Path | None:
         path = self.root / "models" / self.WINKY["file"]
         return path if path.is_file() and path.stat().st_size > 1 << 20 else None
@@ -11841,7 +11960,7 @@ class PrevisService:
             now = {item.get("id"): item for item in self.store.get(scene_id).get("objects") or []}
         except Exception:
             now = {}
-        worn = lambda item: {key: (now.get(item["id"]) or item).get(key) or "" for key in ("clothes", "clothes_photo")}
+        worn = lambda item: {key: (now.get(item["id"]) or item).get(key) or "" for key in ("clothes", "clothes_photo", "expression", "eyes")}
         return [{**item, **worn(item), "screen_x": float(seen[item["id"]].get("x", 0.5))} for item in objects
                 if item.get("type") == "figure" and item.get("photo") and item["id"] in seen and (folder / str(item["photo"])).is_file()]
 
@@ -11977,6 +12096,9 @@ class PrevisService:
             if clothes_photo is not None:
                 refs.append(str(rgb_copy(clothes_photo)))
             wear = clothes_words(clothes, len(refs) if clothes_photo is not None else 0, "<Picture {n}>" if own == "h3" else "image{n}" if own == "posestudio" else "<image{n}>")
+            # v301: the expression and the eyes, said after the rest (the face stays the photo's person)
+            face = " ".join(filter(None, [f"The person has {expression_words(item.get('expression'))}." if expression_words(item.get("expression")) else "",
+                                          "The person looks straight at the camera." if item.get("eyes") == "camera" else ""]))
             qwen = {"model_type": model, "image_mode": 1, "video_prompt_type": "KI", "image_refs": refs, "resolution": f"{gw}x{gh}",
                     "loras_multipliers": "1", "num_inference_steps": 8 if turbo else 30, "guidance_scale": 1.0 if turbo else 4.0,
                     "sample_solver": "qwen21_turbo" if turbo else "default"}
@@ -11994,6 +12116,8 @@ class PrevisService:
                                 "its identity, face, hair, clothing, materials and colors stay the same",
                                 f"its identity, face and hair stay the same, but it wears {wear} instead of its own clothes"), "image_mode": 1, "video_prompt_type": "KI", "image_refs": refs,
                             "resolution": f"{gw}x{gh}", "num_inference_steps": 8, "guidance_scale": 1.0, "sample_solver": "euler"}
+            if face:
+                settings = {**settings, "prompt": f"{settings['prompt'].rstrip()} {face}"}
             made = next((path for path in self._generate(job, settings, low + share * number, low + share * (number + 1))
                          if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
             if made is None:

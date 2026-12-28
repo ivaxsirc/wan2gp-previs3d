@@ -116,6 +116,9 @@ def normalize_object(raw: Any, taken: set[str]) -> dict[str, Any] | None:
         # a photo of the clothes, worn instead of the clothes of the person's photo
         item["clothes"] = _text(raw.get("clothes"), 300)
         item["clothes_photo"] = _text(raw.get("clothes_photo"), 300)
+        # v301 (the user, after PortraitOrbit's expressions): the face's expression and where the eyes look, for the realistic picture
+        item["expression"] = _text(raw.get("expression"), 160)
+        item["eyes"] = "camera" if raw.get("eyes") == "camera" else ""
         item["pose_photo"] = _text(raw.get("pose_photo"), 300)  # v224: the photo its pose was taken from
         item["photo"] = _text(raw.get("photo"), 300)  # v214: a real photo of the person (a file in the scene), for the realistic picture
         item["model"] = _text(raw.get("model"), 300)  # v216: the character's mesh, made from its photos (character.js puts it on the skeleton)

@@ -2,13 +2,13 @@
 import {OUTFIT, OUTFIT_COLORS, typicalHeight} from './character.js';
 import * as THREE from 'three';
 import {ASPECTS, Stage} from './stage.js';
-import {BODIES, BODY_HEIGHTS, BODY_LABELS, JOINT_LABELS, JOINTS, POSE_LABELS, POSES} from './figure.js';
+import {BODIES, BODY_HEIGHTS, BODY_LABELS, JOINT_LABELS, JOINTS, POSE_LABELS, POSES, poseRotations} from './figure.js';
 import {api, showrunner} from './api.js';
 import {Studio, zipFiles} from './studio.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '300';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '302';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -1109,6 +1109,24 @@ function renderFigureFields(panel, item) {
     h('button', {class: 'plain small', type: 'button', onclick: () => clothesInput.click()}, item.clothes_photo ? t('Another…') : t('Choose…')),
     item.clothes_photo ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {clothes_photo: ''}); renderInspector(); }}, t('Remove')) : null),
     item.photo ? t('The clothes alone, or someone wearing them: only the clothes are taken') : t('Needs a real photo of the person too: then she wears these clothes')));
+  // v301 (the user, after PortraitOrbit): the face's expression (for the realistic picture: the 3D face does not move), where the eyes
+  // look, and the head turned, nodded and tilted with sliders (the head joint: seen in the set and the studio)
+  const expressionText = textInput(EXPRESSIONS[item.expression] ? '' : item.expression || '', (value) => changeObject(item, {expression: value}), {placeholder: t('Or in your words: a shy smile')});
+  panel.append(fieldRow(t('Expression'), h('div', {},
+    h('div', {class: 'chips expressions'}, ...Object.keys(EXPRESSIONS).map((key) => h('button', {type: 'button', class: item.expression === key || (!item.expression && key === 'rest') ? 'on' : '',
+      onclick: () => { changeObject(item, {expression: key === 'rest' ? '' : key}); renderInspector(); }}, EXPRESSION_LABELS()[key]))),
+    expressionText), t('In the realistic picture (the 3D face does not change)')));
+  panel.append(fieldRow(t('Eyes'), h('select', {onchange: (event) => changeObject(item, {eyes: event.target.value})},
+    h('option', {value: '', selected: item.eyes !== 'camera'}, t('Where the head looks')), h('option', {value: 'camera', selected: item.eyes === 'camera'}, t('At the camera')))));
+  const head = poseRotations(item.pose, item.joints || {}).head;
+  const turnHead = (axis) => (value, final) => {
+    const now = [...poseRotations(item.pose, item.joints || {}).head];
+    now[axis] = value;
+    changeObject(item, {joints: {...(item.joints || {}), head: now}}, final);
+  };
+  panel.append(fieldRow(t('Head turn'), slider(head[1], -70, 70, 1, turnHead(1), '°')));
+  panel.append(fieldRow(t('Head nod'), slider(head[0], -45, 45, 1, turnHead(0), t('° (down +)'))));
+  panel.append(fieldRow(t('Head tilt'), slider(head[2], -40, 40, 1, turnHead(2), '°')));
   // v222: a real human body (MakeHuman's, CC0) instead of the mannequin, with its build
   panel.append(fieldRow(t('Realistic body'), h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: !!item.human,
     onchange: (event) => {
@@ -6288,9 +6306,108 @@ function compareDialog(frame) {
         onclick: () => reviewDialog(frame, version)}, t('Review object by object')) : null,
       h('button', {class: 'plain', title: t('One more light pass over this version: one coherent light, shadows and real textures, without moving anything'),
         onclick: () => polishDialog(frame, version)}, t('Make it more real')),
+      h('button', {class: 'plain', title: t('Turn the head a little, open or close the eyes, the brows, the gaze, the lips and the smile, with sliders (LivePortrait)'),
+        onclick: () => faceDialog(frame, version)}, t('Retouch the face')),
       h('button', {class: 'plain', title: t('Open this picture as a new image in WanDini (WanGP 24): turn an object inside it in 3D, move it, retouch it'),
         onclick: () => openInWandini(current, `${frame.label || 'Previs 3D'} · v${version + 1}`)}, t('Retouch in WanDini')),
       h('button', {class: 'plain', onclick: closeDialog}, t('Close')), h('button', {class: 'primary', onclick: () => realisticDialog(frame)}, t('Make another version'))));
+}
+
+// v302 (the user: «in close shots the facial expressions matter a lot; turning the face, closing the eyes… by prompt is very hard»):
+// a face of a realistic version posed with sliders by LivePortrait (faceedit.py). Its own skin and eyes stay: only the face moves.
+const FACE_SLIDERS = () => [
+  [t('Head'), [['yaw', t('Turn'), -25, 25, 1], ['pitch', t('Up or down'), -15, 15, 1], ['roll', t('Tilt'), -15, 15, 1]]],
+  [t('The eyes'), [['eyes', t('Eyes open'), 0, 0.8, 0.01], ['wink', t('Wink'), 0, 39, 0.5], ['eyebrow', t('Brows'), -30, 30, 0.5],
+    ['gaze_x', t('Look left or right'), -30, 30, 0.5], ['gaze_y', t('Look up or down'), -63, 63, 1]]],
+  [t('Mouth'), [['lips', t('Mouth open'), 0, 0.8, 0.01], ['smile', t('Smile'), -0.3, 1.3, 0.01], ['grin', t('Teeth'), 0, 15, 0.1],
+    ['pout', t('Pout'), -0.09, 0.09, 0.005], ['purse', t('Lips pressed or pushed'), -20, 15, 0.5], ['open', t('Jaw'), -90, 120, 1]]],
+];
+// the figures' expressions as a starting point for the sliders (the same names as the inspector's)
+const FACE_PRESETS = {smile: {smile: 0.55}, grin: {smile: 0.9, grin: 6}, laugh: {smile: 1.0, grin: 5, open: 35}, surprise: {eyebrow: 18, eyes: 0.45, open: 45},
+  pucker: {pout: 0.06, purse: 10}, frown: {eyebrow: -18}, sad: {smile: -0.3, eyebrow: -8}, angry: {eyebrow: -24, smile: -0.2},
+  squint: {eyes: 0.16}, raise: {eyebrow: 22}, closed: {eyes: 0}, scrunch: {eyebrow: -12, eyes: 0.2}};
+
+async function faceDialog(frame, version) {
+  if (!state.status?.liveportrait) {
+    toast(t('Download LivePortrait first: Models → Faces with sliders.'), 'error');
+    return;
+  }
+  const busy = h('p', {class: 'note'}, t('Finding the faces (the first time LivePortrait loads: a few seconds)…'));
+  openDialog(h('h3', {}, t('Retouch the face')), busy);
+  let found;
+  try { found = await api.faces(state.scene.id, frame.id, version); } catch (error) { closeDialog(); fail(error); return; }
+  if (!found.faces.length) { closeDialog(); toast(t('No face found in this picture: it works on faces seen from the front or three-quarters, not too small.'), 'error'); return; }
+  const source = api.fileUrl(state.scene.id, frame.realistic[version]);
+  let face = found.faces.length === 1 ? 0 : -1;
+  const values = {};
+  const picture = h('img', {src: source, alt: '', style: 'width:100%;display:block;border-radius:6px'});
+  const boxes = h('div', {style: 'position:absolute;inset:0'});
+  const view = h('div', {style: 'position:relative'}, picture, boxes);
+  const status = h('span', {class: 'note'});
+  const sliders = h('div', {class: 'face-sliders'});
+  let timer = null, asked = 0, preview = null;
+  const own = () => ({eyes: found.faces[face]?.eyes ?? 0.3, lips: found.faces[face]?.lips ?? 0});
+  const draw = async () => {
+    const number = ++asked;
+    status.textContent = t('Posing the face…');
+    try {
+      const blob = await api.facePreview(state.scene.id, frame.id, version, face, values);
+      if (number !== asked) return;
+      if (preview) URL.revokeObjectURL(preview);
+      preview = URL.createObjectURL(blob);
+      picture.src = preview;
+      status.textContent = '';
+    } catch (error) { status.textContent = ''; fail(error); }
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(draw, 220); };
+  const drawBoxes = () => boxes.replaceChildren(...(face < 0 || found.faces.length > 1 ? found.faces.map((entry, index) => h('button', {type: 'button',
+    title: t('This face'), onclick: () => { face = index; for (const key of Object.keys(values)) delete values[key]; renderSliders(); drawBoxes(); picture.src = source; },
+    style: `position:absolute;left:${entry.box[0] * 100}%;top:${entry.box[1] * 100}%;width:${(entry.box[2] - entry.box[0]) * 100}%;height:${(entry.box[3] - entry.box[1]) * 100}%;`
+      + `border:2px solid ${index === face ? '#f2c230' : 'rgba(255,255,255,.7)'};background:transparent;border-radius:6px;cursor:pointer;padding:0`})) : []));
+  const renderSliders = () => {
+    if (face < 0) { sliders.replaceChildren(h('p', {class: 'note'}, t('Click the face to retouch.'))); return; }
+    const start = own();
+    sliders.replaceChildren(
+      h('div', {class: 'chips expressions'}, ...Object.keys(FACE_PRESETS).map((key) => h('button', {type: 'button', onclick: () => {
+        for (const name of Object.keys(values)) delete values[name];
+        Object.assign(values, FACE_PRESETS[key]);
+        renderSliders();
+        later();
+      }}, EXPRESSION_LABELS()[key]))),
+      ...FACE_SLIDERS().map(([group, rows]) => h('div', {class: 'face-group'}, h('h4', {}, group), ...rows.map(([key, label, min, max, step]) => {
+        const value = values[key] ?? (key in start ? start[key] : 0);
+        const number = h('span', {class: 'muted'}, (+value).toFixed(step < 0.1 ? 2 : 1));
+        return h('label', {class: 'face-row'}, h('span', {}, label), h('input', {type: 'range', min, max, step, value, oninput: (event) => {
+          values[key] = +event.target.value;
+          number.textContent = (+event.target.value).toFixed(step < 0.1 ? 2 : 1);
+          later();
+        }}), number);
+      }))));
+  };
+  const keep = async (button) => {
+    if (face < 0 || !Object.keys(values).length) { toast(t('Move a slider first.'), 'error'); return; }
+    button.disabled = true;
+    try {
+      await api.keepFace(state.scene.id, frame.id, version, face, values);
+      const fresh = await api.scene(state.scene.id);
+      state.frames = fresh.frames;
+      renderFrames();
+      toast(t('The retouched face is a new version.'));
+      compareDialog(state.frames.find((entry) => entry.id === frame.id) || frame);
+    } catch (error) { fail(error); button.disabled = false; }
+  };
+  const dialog = openDialog(h('h3', {}, t('Retouch the face')),
+    h('div', {class: 'studio'}, h('div', {class: 'face-view'}, view, status), h('div', {class: 'studio-controls'}, sliders,
+      h('p', {class: 'note'}, t('Small turns of the head look best (bigger ones bend the face: turn the figure\u2019s head instead). It works on the picture\u2019s own face: its skin and eyes stay.')))),
+    h('div', {class: 'buttons'},
+      h('button', {type: 'button', class: 'plain', onclick: () => { for (const key of Object.keys(values)) delete values[key]; renderSliders(); picture.src = source; }}, t('Reset')),
+      h('button', {type: 'button', class: 'plain', onpointerdown: () => { picture.src = source; }, onpointerup: () => { if (preview) picture.src = preview; },
+        title: t('Hold to see the picture as it was')}, t('Before')),
+      h('button', {type: 'button', class: 'plain', onclick: closeDialog}, t('Close')),
+      h('button', {type: 'button', class: 'primary', onclick: (event) => keep(event.currentTarget)}, t('Keep it as a new version'))));
+  dialog.addEventListener('close', () => { if (preview) URL.revokeObjectURL(preview); }, {once: true});
+  renderSliders();
+  drawBoxes();
 }
 
 // v227: a realistic picture as a new WanDini image (WanGP 24's image editor, its own plugin, at /wandini on the same server): its picture
@@ -7497,7 +7614,8 @@ function limbWords(figure) {
 // Where a figure looks, from its head (frames captured before this was kept fall back on the pose: someone lying down looks up).
 function gazeWords(frame, figure) {
   const pose = (frame.snapshot?.objects || []).find((item) => item.id === figure.id)?.pose;
-  const gaze = figure.gaze || (pose === 'lying' ? 'up' : figure.facing === 'towards the camera' ? '' : 'away');
+  const eyes = (state.scene?.objects || []).find((item) => item.id === figure.id)?.eyes;  // v301: «At the camera» chosen
+  const gaze = eyes === 'camera' ? 'camera' : figure.gaze || (pose === 'lying' ? 'up' : figure.facing === 'towards the camera' ? '' : 'away');
   return {camera: 'looking straight at the camera', up: 'looking up, not at the camera', down: 'looking down, not at the camera',
     left: 'looking towards the left of the frame, not at the camera', right: 'looking towards the right of the frame, not at the camera',
     away: 'looking away from the camera'}[gaze] || '';
@@ -7529,13 +7647,28 @@ function pictureList(numbers) {
 // The prompt, in English (H3-Image follows English best). <Picture 1> is the clay frame; references follow in their order.
 // The first pass of the structured mode: Z-Image draws a photo following the frame's depth map, so it only needs what things look like.
 // What a figure is, in the prompts: the mannequin's body (frames captured before bodies existed say "person").
+// v301: the expressions (as PortraitOrbit's), the words the realistic picture gets for each; any other text is the user's own words
+const EXPRESSIONS = {rest: '', smile: 'a soft closed-mouth smile', grin: 'a broad smile showing the teeth', laugh: 'laughing, the mouth open',
+  surprise: 'surprised, the eyebrows raised and the mouth open', pucker: 'puckered lips', frown: 'frowning, the brows drawn together',
+  sad: 'a sad face, the corners of the mouth turned down', angry: 'an angry face', squint: 'squinting', raise: 'the eyebrows raised',
+  closed: 'the eyes closed', scrunch: 'the nose scrunched up'};
+const EXPRESSION_LABELS = () => ({rest: t('Neutral'), smile: t('Smile'), grin: t('Big smile'), laugh: t('Laughing'), surprise: t('Surprised'),
+  pucker: t('Pucker'), frown: t('Frown'), sad: t('Sad'), angry: t('Angry'), squint: t('Squint'), raise: t('Brows up'), closed: t('Eyes closed'), scrunch: t('Scrunch')});
+function faceOf(figure) {
+  const now = (state.scene?.objects || []).find((item) => item.id === figure?.id);
+  const said = String((now ? now.expression : figure?.expression) || '').trim().replace(/\.$/, '');
+  return EXPRESSIONS[said] ?? said;
+}
+
 // v299: the clothes a figure wears, written in its inspector (as it is now, so no new capture is needed); '' when not said
 function clothesOf(figure) {
   const now = (state.scene?.objects || []).find((item) => item.id === figure?.id);
   return String((now ? now.clothes : figure?.clothes) || '').trim().replace(/\.$/, '');
 }
-const wearing = (figure, fromPhoto = false) => clothesOf(figure) ? `, wearing ${clothesOf(figure)}${fromPhoto ? ' instead of the clothes in that photo' : ''}` : '';
-const sameAsPhoto = (figure) => clothesOf(figure) ? `the same face, hair and body, wearing ${clothesOf(figure)} instead of the clothes in that photo` : 'the same face, hair, body and clothes';
+const wearing = (figure, fromPhoto = false) => (clothesOf(figure) ? `, wearing ${clothesOf(figure)}${fromPhoto ? ' instead of the clothes in that photo' : ''}` : '')
+  + (faceOf(figure) ? `, with ${faceOf(figure)}` : '');  // v301: and the expression
+const sameAsPhoto = (figure) => (clothesOf(figure) ? `the same face, hair and body, wearing ${clothesOf(figure)} instead of the clothes in that photo` : 'the same face, hair, body and clothes')
+  + (faceOf(figure) ? `, with ${faceOf(figure)}` : '');
 
 const personWord = (figure) => ({man: 'man', woman: 'woman', child: 'child'})[figure.body] || 'person';
 
@@ -8879,6 +9012,13 @@ function settingsDialog() {
         try { const job = await api.installWinky(state.scene.id); state.jobs.push(job); renderJobs(); pollJobs(); toast(t('Downloading {name}…', {name: 'WinkyUpscaler 2'})); } catch (error) { fail(error); }
       }}, t('Download'))),
       t('×2 or ×4 without inventing anything (39 MB): the cameras\' background photos, the scan photos on the mesh, and any realistic picture. By Luca Castelli (Winky), Apache-2.0. ImageSR, which adds detail of its own, stays for sharpening.')),
+    // v302: LivePortrait, for «Retouch the face»
+    fieldRow(t('Faces with sliders'), h('div', {}, h('b', {}, 'LivePortrait'), ' ',
+      state.status?.liveportrait ? h('span', {class: 'note'}, t('installed')) : h('button', {class: 'plain small', type: 'button', onclick: async () => {
+        if (!state.scene) { toast(t('Open a set first.'), 'error'); return; }
+        try { const job = await api.installLiveportrait(state.scene.id); state.jobs.push(job); renderJobs(); pollJobs(); toast(t('Downloading {name}…', {name: 'LivePortrait'})); } catch (error) { fail(error); }
+      }}, t('Download'))),
+      t('«Retouch the face» on a realistic picture: turn the head a little, eyes, brows, gaze, lips and smile with sliders (about 500 MB). By Kuaishou (KwaiVGI), MIT; its face detector (insightface) is for non-commercial use.')),
     // v291: the people's LoRAs, here too (the realistic dialog shows them only for a frame with people with a photo)
     fieldRow(t('People from their photo'), h('div', {},
       ...[['anyangle_lora', t('AnyAngle LoRA'), (id) => api.installAnyangle(id), t('keeps the photo\'s pose: people standing')],

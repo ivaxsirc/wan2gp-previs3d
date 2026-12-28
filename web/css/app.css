@@ -424,3 +424,10 @@ label.review-look.none.upload:hover { border-color: var(--tape); opacity: 1; }
 .studio-controls { flex: 1 1 380px; min-width: 300px; display: flex; flex-direction: column; gap: 4px; }
 .studio-controls .chips { flex-wrap: wrap; }
 .studio-controls input[type=range] { width: 100%; }
+.chips.expressions { flex-wrap: wrap; margin-bottom: 6px; }
+
+/* v302: Retouch the face */
+.face-view { flex: 1 1 520px; min-width: 300px; }
+.face-sliders .face-group h4 { margin: 10px 0 4px; font-size: 13px; }
+.face-row { display: grid; grid-template-columns: 150px 1fr 44px; align-items: center; gap: 8px; font-size: 13px; }
+.face-row input[type=range] { width: 100%; }

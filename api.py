@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from .scenes import RevisionConflict
@@ -603,6 +603,29 @@ def create_app(service) -> FastAPI:
             return service.enlarge(scene_id, frame_id, version, 4 if factor >= 4 else 2)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
+
+    # v302: a face posed with sliders (LivePortrait)
+    @app.post("/api/liveportrait")
+    def install_liveportrait_route(scene: str = Body("", embed=True)):
+        return service.install_liveportrait(scene)
+
+    @app.post("/api/scenes/{scene_id}/frames/{frame_id}/faces")
+    def face_find(scene_id: str, frame_id: str, version: int = Body(-1, embed=True)):
+        try:
+            return service.face_find(scene_id, frame_id, version)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/frames/{frame_id}/face")
+    def face_edit(scene_id: str, frame_id: str, version: int = Body(-1, embed=True), face: int = Body(0, embed=True),
+                  values: dict = Body({}, embed=True), keep: bool = Body(False, embed=True)):
+        try:
+            result = service.face_edit(scene_id, frame_id, version, face, values, keep)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        if isinstance(result, bytes):
+            return Response(result, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        return result
 
     @app.post("/api/winky")
     def install_winky_route(scene: str = Body("", embed=True)):

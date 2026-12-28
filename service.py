@@ -12,6 +12,7 @@ import os
 import math
 import random
 import re
+import tempfile
 import shutil
 import subprocess
 import threading
@@ -5181,7 +5182,7 @@ class PrevisService:
             reason, kind = client.unavailable_reason, client.deepy_type
         except RuntimeError as error:  # before the web UI has started
             reason, kind = str(error), None
-        return {"version": SERVER_VERSION, "deepy": {"available": not reason, "reason": reason, "type": kind}, "config": self.config(), "anyangle_lora": self.anyangle_lora() is not None, "pose_lora": self.pose_lora() is not None, "deepbump": self.deepbump_model() is not None,
+        return {"version": SERVER_VERSION, "deepy": {"available": not reason, "reason": reason, "type": kind}, "config": self.config(), "anyangle_lora": self.anyangle_lora() is not None, "pose_lora": self.pose_lora() is not None, "deepbump": self.deepbump_model() is not None, "winky": self.winky_model() is not None,
                 "difix": difix_module.installed(self.root / "models" / "difix"),
                 "plan_models": weights_module.status(self.models, _has_ultralytics()),
                 "recon_models": [{"id": key, **value} for key, value in RECON_MODELS.items()]}
@@ -6682,7 +6683,7 @@ class PrevisService:
 
     # Photos or a video of a real place become a point cloud ---------------------------------------------------------------------------------
 
-    def _photos_on_mesh(self, job: Job, glb: Path, cameras_path: Path | None, pictures: list[Path], video: Path | None) -> Path:
+    def _photos_on_mesh(self, job: Job, glb: Path, cameras_path: Path | None, pictures: list[Path], video: Path | None, enlarge: bool = False) -> Path:
         """v278: the photos' own pixels on Grog3D's mesh where they see it (photoproject.py), its texture kept where none does. Grog3D
         names its views "photo N" (the N-th photo given) and "frame N" (that frame of the video)."""
         from PIL import Image, ImageOps
@@ -6718,6 +6719,16 @@ class PrevisService:
                     shown[source] = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         if not shown:
             return glb
+        if enlarge and self.winky_model() is not None:  # v293: each photo ×2, faithfully, for a sharper texture
+            from PIL import Image
+            for source, rgb in list(shown.items()):
+                try:
+                    temporary = Path(tempfile.mkdtemp()) / "view.png"
+                    Image.fromarray(rgb).save(temporary)
+                    with Image.open(self._winky_enlarge(job, temporary, 2, 6144)) as enlarged:
+                        shown[source] = np.asarray(enlarged.convert("RGB"))
+                except Exception as error:  # noqa: BLE001 - that photo as it is
+                    print(f"[Previs 3D] WinkyUpscaler on {source}: {error}")
         job.update(text=f"Putting the photos' own pixels on the mesh ({len(shown)} views)", progress=job.progress)
         target = glb.with_name(f"{glb.stem}_photos.glb")  # Grog3D's own file stays as it was in the gallery
         try:
@@ -6931,7 +6942,7 @@ class PrevisService:
         print(f"[Previs 3D] Cameras from the scan's photos: {', '.join(camera['name'] for camera in made)}")
         return {"cameras": [camera["id"] for camera in made], "scene": saved}
 
-    def sharpen_plate(self, scene_id: str, camera_id: str, factor: int = 2, creativity: int = 2) -> dict[str, Any]:
+    def sharpen_plate(self, scene_id: str, camera_id: str, factor: int = 2, creativity: int = 2, method: str = "imagesr") -> dict[str, Any]:
         """v287: a camera's background picture made sharper (ImageSR 2.0 Flash ×1) or larger (×2, ×4), to look at it closer."""
         scene = self.store.get(scene_id)
         camera = next((entry for entry in scene["cameras"] if entry["id"] == camera_id), None)
@@ -6940,9 +6951,13 @@ class PrevisService:
         source = self.store.resolve(scene_id, camera["plate"])
 
         def work(job: Job) -> dict[str, Any]:
-            job.update(text=f"Kandinsky ImageSR 2.0 Flash ×{factor} on the camera's picture", progress=0.05)
-            picture = self._sharpen_picture(job, source, creativity, 0.05, 0.95, factor)
-            kept = self.store.keep_file(scene_id, picture, "plates", f"{Path(camera['plate']).stem}_x{factor}")
+            if method == "winky":  # v293: faithful, nothing invented
+                job.update(text=f"WinkyUpscaler 2 ×{factor} on the camera's picture", progress=0.05)
+                picture = self._winky_enlarge(job, rgb_copy(source), factor)
+            else:
+                job.update(text=f"Kandinsky ImageSR 2.0 Flash ×{factor} on the camera's picture", progress=0.05)
+                picture = self._sharpen_picture(job, source, creativity, 0.05, 0.95, factor)
+            kept = self.store.keep_file(scene_id, picture, "plates", f"{Path(camera['plate']).stem}_{'w' if method == 'winky' else 'x'}{factor}")
             current = self.store.get(scene_id)
             for entry in current["cameras"]:
                 if entry["id"] == camera_id:
@@ -6950,7 +6965,7 @@ class PrevisService:
             saved = self.store.save(scene_id, current, author="review")
             return {"plate": kept, "scene": saved}
 
-        return self._start("look", scene_id, f"Sharper picture ×{factor}", work)
+        return self._start("look", scene_id, f"{'WinkyUpscaler' if method == 'winky' else 'Sharper picture'} ×{factor}", work)
 
     def reconstruct(self, scene_id: str, pictures: list[Path], video: Path | None, model: str, name: str, size: str = "room",
                     options: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -7031,7 +7046,7 @@ class PrevisService:
             cameras = next(iter(sorted(glb.parent.glob(f"{glb.stem}*cameras*.json"))), None)
             if options.get("photos", True):
                 job.update(progress=0.9)
-                glb = self._photos_on_mesh(job, glb, cameras, pictures, video)
+                glb = self._photos_on_mesh(job, glb, cameras, pictures, video, bool(options.get("enlarge")))
             cameras = normalized_cameras(cameras) if cameras else None
             job.update(text="Standing the room on the floor", progress=0.94)
             points = write_ply_points(glb_points(glb), glb.with_name(f"{glb.stem}_vertices.ply"))
@@ -11348,6 +11363,125 @@ class PrevisService:
     # downloads its model with a button (from its author's repository), and it runs apart, in ONNX Runtime
     DEEPBUMP_URLS = ("https://github.com/HugoTini/DeepBump/raw/master/deepbump256.onnx",
                      "https://huggingface.co/shiertier/deepbump/resolve/main/deepbump256.onnx")
+
+    # v293: WinkyUpscaler 2 (Luca Castelli, Apache-2.0): a faithful ×4 enlarger (it adds no invented detail), 39 MB, plain PyTorch
+    WINKY = {"file": "WinkyUpscaler2-Detailed_x4.safetensors",
+             "sha256": "fca51d75519d6b6650bdc26cc549805d29e6c6a1a63ad9909a53a052c814b231",
+             "urls": ["https://github.com/zyromay/WinkyUpscaler-2/raw/main/weights/WinkyUpscaler2-Detailed_x4.safetensors",
+                      "https://raw.githubusercontent.com/zyromay/WinkyUpscaler-2/main/weights/WinkyUpscaler2-Detailed_x4.safetensors"]}
+
+    def winky_model(self) -> Path | None:
+        path = self.root / "models" / self.WINKY["file"]
+        return path if path.is_file() and path.stat().st_size > 1 << 20 else None
+
+    def install_winky(self, scene_id: str) -> dict[str, Any]:
+        """v293: WinkyUpscaler 2's weights downloaded into the plugin's models folder (checked by their SHA-256)."""
+        def work(job: Job):
+            import hashlib
+            import urllib.request
+            if self.winky_model() is not None:
+                return {"path": str(self.winky_model())}
+            target = self.root / "models" / self.WINKY["file"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            errors = []
+            for url in self.WINKY["urls"]:
+                temporary = target.with_suffix(".download")
+                try:
+                    digest = hashlib.sha256()
+                    with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as output:
+                        total, done_bytes = int(response.headers.get("Content-Length") or 0), 0
+                        while chunk := response.read(1 << 20):
+                            if job.cancelled:
+                                raise RuntimeError("Cancelled.")
+                            output.write(chunk)
+                            digest.update(chunk)
+                            done_bytes += len(chunk)
+                            job.update(text=f"Downloading WinkyUpscaler 2: {done_bytes >> 20} MB", progress=done_bytes / total if total else None)
+                    if digest.hexdigest() != self.WINKY["sha256"]:
+                        raise RuntimeError("the file is not the expected one (SHA-256)")
+                    temporary.replace(target)
+                    return {"path": str(target)}
+                except Exception as error:  # noqa: BLE001 - the next place
+                    if job.cancelled:
+                        raise
+                    errors.append(f"{url}: {error}")
+                finally:
+                    temporary.unlink(missing_ok=True)
+            raise RuntimeError("WinkyUpscaler 2 could not be downloaded (" + "; ".join(errors) + ").")
+
+        return self._start("lora", scene_id, "WinkyUpscaler 2", work)
+
+    def _winky_enlarge(self, job: Job | None, picture: Path, factor: int = 2, longest: int = 8192) -> Path:
+        """v293: a picture enlarged ×2 or ×4 by WinkyUpscaler 2, faithfully (×4, then brought down to ×2 when asked), in tiles so that a
+        large one fits in the video memory; the result's longer side at most `longest`."""
+        import numpy as np
+        import torch
+        from PIL import Image, ImageOps
+        from safetensors.torch import load_file
+        from .winkynet import WinkyNet
+        weights = self.winky_model()
+        if weights is None:
+            raise RuntimeError("WinkyUpscaler 2 is not downloaded: Models → WinkyUpscaler → Download.")
+        factor = 4 if int(factor) >= 4 else 2
+        with Image.open(picture) as opened:
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+        if max(image.size) * factor > longest:  # not larger than the longest side asked: the input brought down first
+            k = longest / (max(image.size) * factor)
+            image = image.resize((max(1, round(image.width * k)), max(1, round(image.height * k))), Image.LANCZOS)
+        rgb = np.asarray(image)
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        with self._gpu:
+            net = getattr(self, "_winky_net", None)
+            if net is None:
+                net = WinkyNet(dim=192, blocks=20, detail=64, fine=(32, 16)).fuse()
+                net.load_state_dict(load_file(str(weights)), strict=True)
+                self._winky_net = net = net.eval()
+            net.to(device)
+            height, width = rgb.shape[:2]
+            out = np.empty((height * 4, width * 4, 3), np.uint8)
+            tile, pad = 384, 32
+            tiles = [(y, x) for y in range(0, height, tile) for x in range(0, width, tile)]
+            try:
+                with torch.inference_mode():
+                    for number, (y, x) in enumerate(tiles):
+                        if job is not None and job.cancelled:
+                            raise RuntimeError("Cancelled.")
+                        y0, x0, y1, x1 = max(y - pad, 0), max(x - pad, 0), min(y + tile, height), min(x + tile, width)
+                        part = torch.from_numpy(rgb[y0:min(y1 + pad, height), x0:min(x1 + pad, width)].copy()).to(device)
+                        enlarged = net(part.permute(2, 0, 1)[None].float() / 255)[0].clamp(0, 1)
+                        enlarged = enlarged[:, (y - y0) * 4:(y1 - y0) * 4, (x - x0) * 4:(x1 - x0) * 4]
+                        out[y * 4:y1 * 4, x * 4:x1 * 4] = (enlarged * 255).round().byte().permute(1, 2, 0).cpu().numpy()
+                        if job is not None and number % 8 == 0:
+                            job.update(text=f"WinkyUpscaler 2 ×{factor}: {number + 1} of {len(tiles)} pieces", progress=job.progress)
+            finally:
+                net.to("cpu")
+                if device == "cuda":
+                    torch.cuda.empty_cache()
+        result = Image.fromarray(out)
+        if factor == 2:
+            result = result.resize((width * 2, height * 2), Image.LANCZOS)
+        target = picture.with_name(f"{picture.stem}_winky{factor}.png")
+        result.save(target)
+        print(f"[Previs 3D] WinkyUpscaler 2 ×{factor}: {width}×{height} → {result.width}×{result.height}")
+        return target
+
+    def enlarge(self, scene_id: str, frame_id: str, version: int = -1, factor: int = 2) -> dict[str, Any]:
+        """v293: a realistic version enlarged ×2 or ×4 by WinkyUpscaler 2 (nothing invented), as a new version."""
+        frame = next((item for item in self.store.frames(scene_id) if item["id"] == frame_id), None)
+        if frame is None:
+            raise KeyError(f"No frame {frame_id!r}.")
+        realistic = frame.get("realistic") or []
+        if not realistic:
+            raise ValueError("This frame has no realistic picture yet.")
+        version = version if 0 <= version < len(realistic) else len(realistic) - 1
+
+        def work(job: Job) -> dict[str, Any]:
+            job.update(text=f"Enlarging it ×{factor}, faithfully (WinkyUpscaler 2)", progress=0.05)
+            picture = self._winky_enlarge(job, rgb_copy(self.store.resolve(scene_id, realistic[version])), factor)
+            updated = self.store.add_realistic(scene_id, frame_id, picture, f"Enlarged ×{factor} (WinkyUpscaler 2, faithful) from version {version + 1}")
+            return {"frame": frame_id, "picture": updated["realistic"][-1]}
+
+        return self._start("realistic", scene_id, f"Enlarge ×{factor}: {frame.get('label') or frame.get('camera_name') or 'frame'}", work)
 
     def deepbump_model(self) -> Path | None:
         path = self.root / "models" / "deepbump256.onnx"

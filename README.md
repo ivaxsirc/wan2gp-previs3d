@@ -226,3 +226,5 @@ TripoSG), the reconstruction model, the structure model (Z-Image ControlNet) and
 - How good Deepy's layout is depends on the model it runs; that is why everything stays editable by hand.
 
 three.js (MIT) is included under `web/vendor/three/`.
+
+- **WinkyUpscaler 2** (faithful ×2/×4 enlarging): network `winkynet.py` by Luca Castelli (zyromay / Winky, https://getwinky.me), Apache-2.0; its weights are downloaded apart from Models.

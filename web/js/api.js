@@ -113,7 +113,9 @@ export const api = {
   installAnyangle: (id) => call('POST', `${BASE}/scenes/${id}/anyangle-lora`),
   placeInPhoto: (id, picture, text) => call('POST', `${BASE}/scenes/${id}/place-in-photo`, form({picture, text})),  // v288
   photoCameras: (id, objectId, photos) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/photo-cameras`, form({photos: photos.join('|')})),  // v287
-  sharpenPlate: (id, cameraId, factor = 2) => call('POST', `${BASE}/scenes/${id}/cameras/${cameraId}/plate-sharpen`, form({factor})),
+  sharpenPlate: (id, cameraId, factor = 2, method = 'imagesr') => call('POST', `${BASE}/scenes/${id}/cameras/${cameraId}/plate-sharpen`, form({factor, method})),
+  enlarge: (id, frameId, version, factor = 2) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/enlarge`, {version, factor}),  // v293
+  installWinky: (id) => call('POST', `${BASE}/winky`, {scene: id}),
   splitScan: (id, objectId, words = '') => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/split`, form({words})),  // v281
   realismLora: () => call('GET', `${BASE}/realism-lora`),  // v280
   installRealismLora: (id) => call('POST', `${BASE}/scenes/${id}/realism-lora`),

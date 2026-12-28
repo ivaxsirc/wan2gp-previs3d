@@ -1,5 +1,12 @@
 # Previs 3D: versions / versions
 
+## v293
+- **WinkyUpscaler 2: ampliar sense inventar.** Un model petit (39 MB, de Luca Castelli, Apache-2.0) que amplia ×2 o ×4 de manera fidel: més nítid que una ampliació normal, sense afegir detall inventat (l'ImageSR, que sí n'afegeix, es queda per afinar). Es baixa a Models → «Ampliar sense inventar» (es comprova la suma SHA-256). Funciona amb el PyTorch de WanGP, per trossos (una foto gran hi cap).
+  - **Càmera amb foto de fons:** «Més gran ×2, fidel» i «×4, fidel», per apropar-s'hi sense perdre nitidesa.
+  - **Fotogrames:** a «Fes-la més realista», «Només amplia aquesta ×2 / ×4, fidel»: una versió nova.
+  - **Escaneig amb Grog3D:** «I abans, cada foto ×2, fidel» abans de posar-ne els píxels a la malla: una textura més nítida, sobretot amb «Més detall» (textura de 4096).
+- Provat amb el model real a la CPU: una foto de la casa reduïda a ¼ i tornada a ampliar ×4 queda més a prop de l'original que l'ampliació bicúbica (25,2 dB contra 24,6) i amb les vores més netes.
+
 ## v292
 - **El 2511 sense LoRA ja no surt gris.** Sense LoRA, Previs no li deia quants passos fer, i WanGP agafava els de l'últim cop que vas fer servir el model (pocs, de LoRA ràpid): imatge grisa. Ara, sense LoRA: 30 passos i guiatge 4.
 - **«Fes-la més realista» conserva la cara de les persones.** Les persones amb foto real hi entren com a referència abans que cap altra cosa («la persona del mig és exactament la de la imatge N: la mateixa cara, faccions, cabells i pell»), dins del límit de 3 imatges del 2511 (1 persona) o de 6 amb el Qwen 2.1. I l'opció nova, marcada, «Conserva les persones tal com eren (la cara)»: després del pas, la persona de la versió d'abans (la del «Realista», amb la cara bona) es torna a posar a sobre, fosa per les vores, amb la màscara de les persones del fotograma.

@@ -484,9 +484,9 @@ def create_app(service) -> FastAPI:
             raise HTTPException(400, str(error)) from error
 
     @app.post("/api/scenes/{scene_id}/cameras/{camera_id}/plate-sharpen")
-    def plate_sharpen(scene_id: str, camera_id: str, factor: int = Form(2)):
+    def plate_sharpen(scene_id: str, camera_id: str, factor: int = Form(2), method: str = Form("imagesr")):
         try:
-            return service.sharpen_plate(scene_id, camera_id, factor if factor in (1, 2, 4) else 2)
+            return service.sharpen_plate(scene_id, camera_id, factor if factor in (1, 2, 4) else 2, method=method if method in ("imagesr", "winky") else "imagesr")
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
 
@@ -560,6 +560,19 @@ def create_app(service) -> FastAPI:
             return service.sharpen(scene_id, frame_id, version, creativity)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/frames/{frame_id}/enlarge")
+    def enlarge(scene_id: str, frame_id: str, version: int = Body(-1, embed=True), factor: int = Body(2, embed=True)):
+        """v293: a realistic version enlarged ×2 or ×4 by WinkyUpscaler 2, faithfully."""
+        try:
+            return service.enlarge(scene_id, frame_id, version, 4 if factor >= 4 else 2)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/winky")
+    def install_winky_route(scene: str = Body("", embed=True)):
+        """v293: WinkyUpscaler 2's weights."""
+        return service.install_winky(scene)
 
     @app.post("/api/scenes/{scene_id}/frames/{frame_id}/polish")
     def polish(scene_id: str, frame_id: str, request: Polish):

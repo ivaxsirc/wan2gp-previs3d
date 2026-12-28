@@ -7,7 +7,7 @@ import {api, showrunner} from './api.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '292';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '293';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -1605,7 +1605,23 @@ function renderCameraInspector(panel, camera) {
       } catch (error) { fail(error); }
       event.target.disabled = false;
     };
+    const faithful = (factor) => async (event) => {  // v293: WinkyUpscaler 2, nothing invented
+      if (!state.status?.winky) { toast(t('Download WinkyUpscaler 2 first: Models → Faithful enlarging.'), 'error'); return; }
+      event.target.disabled = true;
+      try {
+        const job = await api.sharpenPlate(state.scene.id, camera.id, factor, 'winky');
+        state.jobs.push(job); renderJobs(); pollJobs();
+        const done = await waitForJob(job.id);
+        if (done.status !== 'done') throw new Error(done.error || t('The picture could not be enlarged.'));
+        adoptServerScene(done.result.scene);
+        toast(t('The picture is ×{factor} larger now, nothing invented.', {factor}));
+      } catch (error) { fail(error); }
+      event.target.disabled = false;
+    };
     plateSection.append(h('div', {class: 'actions'},
+      h('button', {class: 'plain', onclick: faithful(2)}, t('Larger ×2, faithful (WinkyUpscaler)')),
+      h('button', {class: 'plain', onclick: faithful(4)}, t('×4, faithful'))),
+      h('div', {class: 'actions'},
       h('button', {class: 'plain', onclick: sharpen(2)}, t('Larger and sharper ×2 (ImageSR)')),
       h('button', {class: 'plain', onclick: sharpen(1)}, t('Sharper, same size (ImageSR)'))));
     plateSection.append(h('p', {class: 'note'}, t('The camera stands exactly where the photo was taken. Do not move it or change its lens: look closer with «Closer». Put people and things in front: the scan hides them where something of the photo stands before them. Capture, then «Realistic» or «Make it more real» joins them into one photo.')));
@@ -2461,10 +2477,13 @@ function scanDialog() {
   const grogScene = h('select', {}, h('option', {value: 'indoor'}, t('A room or an object')), h('option', {value: 'outdoor'}, t('A building or a place seen from outside')));
   const grogDetail = h('input', {type: 'checkbox'});
   const grogPhotos = h('input', {type: 'checkbox', checked: true});
+  const grogEnlarge = h('input', {type: 'checkbox', checked: Boolean(state.status?.winky), disabled: !state.status?.winky});  // v293
   const grogRow = h('div', {},
     fieldRow(t('Scene'), grogScene),
     h('label', {class: 'check'}, grogDetail, ' ', t('More detail (24 steps and a 4096 texture: slower)')),
-    h('label', {class: 'check'}, grogPhotos, ' ', t('Put the photos\' own pixels on the mesh, where they see it (much sharper; what no photo sees keeps Grog3D\'s texture)')));
+    h('label', {class: 'check'}, grogPhotos, ' ', t('Put the photos\' own pixels on the mesh, where they see it (much sharper; what no photo sees keeps Grog3D\'s texture)')),
+    h('label', {class: 'check', title: state.status?.winky ? '' : t('Download WinkyUpscaler 2 first: Models → Faithful enlarging.')}, grogEnlarge, ' ',
+      t('And each photo ×2 first, faithfully (WinkyUpscaler): a sharper texture with «More detail»')));
   const refresh = () => {
     const lingbot = model.value === 'lingbot_map2', mirror = model.value === 'worldmirror_2';
     grogRow.hidden = model.value !== 'grog3d';
@@ -2590,7 +2609,7 @@ function scanDialog() {
       try {
         await save();
         const job = await api.scan(state.scene.id, chosen, model.value, name.value, size.value,
-          {scene: grogScene.value, detail: grogDetail.checked, photos: grogPhotos.checked});
+          {scene: grogScene.value, detail: grogDetail.checked, photos: grogPhotos.checked, enlarge: grogEnlarge.checked && grogPhotos.checked});
         closeDialog();
         state.jobs.push(job);
         renderJobs();
@@ -6270,7 +6289,16 @@ function polishDialog(frame, base, tried = null, last = {}) {
         pollJobs();
         toast(t('Sharpening version {count}: it becomes a new version.', {count: base + 1}));
       } catch (error) { fail(error); }
-    }}, t('Only sharpen this one')));
+    }}, t('Only sharpen this one')),
+    // v293: faithful enlarging of this version (WinkyUpscaler 2)
+    h('div', {class: 'actions'}, ...[2, 4].map((factor) => h('button', {class: 'plain small', type: 'button', onclick: async () => {
+      if (!state.status?.winky) { toast(t('Download WinkyUpscaler 2 first: Models → Faithful enlarging.'), 'error'); return; }
+      try {
+        const job = await api.enlarge(state.scene.id, frame.id, base, factor);
+        closeDialog(); state.jobs.push(job); renderJobs(); renderFrames(); pollJobs();
+        toast(t('Enlarging version {count} ×{factor}, nothing invented: it becomes a new version.', {count: base + 1, factor}));
+      } catch (error) { fail(error); }
+    }}, t('Only enlarge this one ×{factor}, faithful (WinkyUpscaler)', {factor})))));
   const run = async () => {
     try {
       const job = await api.polish(state.scene.id, frame.id, base, change, model.value, state.scene.prompt || '', style, snapback, simple, mood.value(), fixBox.value.trim(), loraScale, finish.checked, +creativity.value, style ? styleUse.value : 'look', keepPeople.checked);
@@ -8552,6 +8580,13 @@ function settingsDialog() {
       : h('button', {class: 'plain small', type: 'button', onclick: async () => {
         if (!state.scene) { toast(t('Open a set first.'), 'error'); return; } try { const job = await api.installDeepbump(state.scene.id); state.jobs.push(job); renderJobs(); pollJobs(); toast(t('Downloading DeepBump…')); } catch (error) { fail(error); }
       }}, t('Download DeepBump'))), t('The relief and shine of a material from a photo (wood, brick, fabric) on the clay. DeepBump is by Hugo Tini, GPL-3: it is not part of the plugin, it is downloaded here apart.')),
+    // v293: WinkyUpscaler 2: a faithful enlarger (nothing invented)
+    fieldRow(t('Faithful enlarging'), h('div', {}, h('b', {}, 'WinkyUpscaler 2'), ' ',
+      state.status?.winky ? h('span', {class: 'note'}, t('installed')) : h('button', {class: 'plain small', type: 'button', onclick: async () => {
+        if (!state.scene) { toast(t('Open a set first.'), 'error'); return; }
+        try { const job = await api.installWinky(state.scene.id); state.jobs.push(job); renderJobs(); pollJobs(); toast(t('Downloading {name}…', {name: 'WinkyUpscaler 2'})); } catch (error) { fail(error); }
+      }}, t('Download'))),
+      t('×2 or ×4 without inventing anything (39 MB): the cameras\' background photos, the scan photos on the mesh, and any realistic picture. By Luca Castelli (Winky), Apache-2.0. ImageSR, which adds detail of its own, stays for sharpening.')),
     // v291: the people's LoRAs, here too (the realistic dialog shows them only for a frame with people with a photo)
     fieldRow(t('People from their photo'), h('div', {},
       ...[['anyangle_lora', t('AnyAngle LoRA'), (id) => api.installAnyangle(id), t('keeps the photo\'s pose: people standing')],

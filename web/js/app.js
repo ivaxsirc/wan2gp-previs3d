@@ -11,7 +11,7 @@ import {ASPECTS as LOOK_ASPECTS, rolePhrases, roleLines, sharedAspects, textureL
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '321';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '324';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -6498,11 +6498,11 @@ function renderFrames() {
     strip.append(h('div', {class: 'frame'},
       h('div', {class: 'pics'},
         h('img', {src, alt: real ? t('Realistic picture of {label}', {label: frame.label}) : t('Clay frame {label}', {label: frame.label}), onclick: () => compareDialog(frame)}),
-        h('span', {class: `tag${real ? ' real' : ''}`}, real && drawnAs(frame, real) ? t('Drawing') : real ? (frame.realistic.length > 1 ? t('Realistic {count}', {count: frame.realistic.length}) : t('Realistic')) : t('Clay'))),
+        h('span', {class: `tag${real ? ' real' : ''}`}, real && drawnAs(frame, real) && drawnAs(frame, real) !== 'film' ? t('Drawing') : real ? (frame.realistic.length > 1 ? t('Realistic {count}', {count: frame.realistic.length}) : t('Realistic')) : t('Clay'))),
       h('div', {class: 'meta'},
         h('span', {class: 'label', title: frame.label}, frame.label),
         h('button', {disabled: working, title: t('Make a realistic picture of this frame'), onclick: () => realisticDialog(frame)}, working ? t('Painting…') : t('Realistic')),
-        h('button', {disabled: working, title: t('Draw this frame: anime, comic, watercolour…'), onclick: () => drawDialog(frame)}, t('Drawing')),
+        h('button', {disabled: working, title: t('This frame in a style, with fixed characters: anime, comic, watercolour, or like a film'), onclick: () => drawDialog(frame)}, t('Style')),
         h('button', {title: t('Send to the Showrunner shot as its start or end picture'), onclick: (event) => sendMenu(event, frame)}, t('Send')),
         h('button', {title: t('More'), onclick: (event) => frameMenu(event, frame)}, '…'))));
   }
@@ -6873,7 +6873,7 @@ async function filmDialog(firstId = '') {
     const styleOf = (id, path) => drawnAs(state.frames.find((entry) => entry.id === id), path);
     const firstStyle = first ? styleOf(take.first, first) : last ? styleOf(take.last, last) : '';
     const mixed = Boolean(first && last && styleOf(take.first, first) !== styleOf(take.last, last));
-    const look = h('select', {}, [['', t('Realistic')], ...Object.entries(DRAW_STYLES())].map(([value, label]) => h('option', {value, selected: value === firstStyle}, label)));
+    const look = h('select', {}, [['', t('Realistic')], ...Object.entries(DRAW_STYLES()).filter(([key]) => key !== 'film')].map(([value, label]) => h('option', {value, selected: value === (firstStyle === 'film' ? '' : firstStyle)}, label)));
     const useLast = h('input', {type: 'checkbox', checked: Boolean(last) && !mixed});
     const text = h('textarea', {class: 'field', style: 'min-height:70px', placeholder: t('What happens and how it looks: a woman crosses the kitchen and stops at the window; morning light')});
     text.value = state.scene.prompt || '';
@@ -7197,8 +7197,10 @@ async function sendTour() {
 }
 
 // v316: a frame drawn instead of photographed: anime, comic, watercolour…, straight from the clay or over a finished version
-const DRAW_STYLES = () => ({anime: t('Anime'), anime_simple: t('Simple anime: clean lines, flat colours'), comic: t('Comic'), watercolour: t('Watercolour'), cartoon3d: t('3D cartoon')});
+const DRAW_STYLES = () => ({anime: t('Anime'), anime_simple: t('Simple anime: clean lines, flat colours'), comic: t('Comic'), watercolour: t('Watercolour'), cartoon3d: t('3D cartoon'), film: t('Like a film (realistic)')});
 const drawnAs = (frame, path) => frame?.drawn?.[path] || '';
+const invented = (item) => String(item.photo || '').startsWith('plates/invented_');  // v323
+let refreshCharacters = null;  // v322: the open Draw dialog's characters, when one of them is ready
 function drawDialog(frame, version = (frame.realistic || []).length - 1) {
   const remembered = (() => { try { return JSON.parse(localStorage.getItem('previs3d:draw') || '{}'); } catch { return {}; } })();
   const versions = frame.realistic || [];
@@ -7217,24 +7219,56 @@ function drawDialog(frame, version = (frame.realistic || []).length - 1) {
   const pick = () => {
     styleChips.replaceChildren(...Object.entries(DRAW_STYLES()).map(([key, label]) => h('button', {type: 'button', class: key === style ? 'on' : '', onclick: () => { style = key; suggest(); }}, label)));
     likeRow.replaceChildren(h('button', {type: 'button', class: `chip${like ? '' : ' on'}`, onclick: () => { like = ''; pick(); }}, t('None')),
-      ...drawings.map((one) => h('img', {src: api.fileUrl(state.scene.id, one.path), alt: one.label, title: `${one.label} · ${DRAW_STYLES()[one.style]}`, class: one.path === like ? 'on' : '', onclick: () => { like = one.path; style = one.style; pick(); }})));
+      ...drawings.map((one) => h('img', {src: api.fileUrl(state.scene.id, one.path), alt: one.label, title: `${one.label} · ${DRAW_STYLES()[one.style]}`, class: one.path === like ? 'on' : '', onclick: () => { like = one.path; style = one.style; pick(); showCharacters(); }})));
   };
-  const suggest = () => { like = drawings.find((one) => one.style === style)?.path || ''; pick(); };
-  suggest();
-  show();
+  // v322: each person as a character of this style (from their photo): the same face in every shot
+  const people = (frame.figures || []).filter((figure) => figure.visible !== false).sort((a, b) => (a.x ?? 0.5) - (b.x ?? 0.5)).map((figure) => figure.id).filter((id, index, all) => all.indexOf(id) === index);
+  const characters = h('div', {class: 'draw-characters'});
+  const showCharacters = () => {
+    if (!characters.isConnected && refreshCharacters === showCharacters && characters.childElementCount) { refreshCharacters = null; return; }
+    characters.replaceChildren(...people.map((id) => findObject(id)).filter((item) => item?.type === 'figure').map((item) => {
+      const sheet = item.sheets?.[style], working = state.jobs.some((job) => job.kind === 'sheet' && job.label === `Character: ${item.name || 'figure'}` && ['queued', 'running'].includes(job.status));
+      const input = h('input', {type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+        if (!input.files?.[0]) return;
+        try { changeObject(item, {photo: (await api.uploadPlate(state.scene.id, input.files[0])).src, photo_before: ''}); showCharacters(); } catch (error) { fail(error); }
+      }});
+      return h('div', {class: 'draw-character'},
+        sheet ? h('img', {class: 'sheet', src: api.fileUrl(state.scene.id, sheet), alt: item.name, title: t('Open it large'), onclick: () => window.open(api.fileUrl(state.scene.id, sheet), '_blank')})
+          : item.photo ? h('img', {src: api.fileUrl(state.scene.id, item.photo), alt: item.name}) : h('div', {class: 'nobody'}, '?'),
+        h('b', {}, item.name), input,
+        textInput(item.description || '', (value) => changeObject(item, {description: value}), {placeholder: t('How they are: age, hair, face…')}),
+        style === 'film' && item.photo && !invented(item) ? h('span', {class: 'note'}, t('In film, someone invented is used, not the real photo.')) : null,
+        h('div', {class: 'actions'}, h('button', {type: 'button', class: 'plain small', onclick: () => input.click()}, item.photo ? t('Another photo…') : t('Photo…')),
+          h('button', {type: 'button', class: item.photo && (style !== 'film' || invented(item)) ? 'plain small' : 'primary small', disabled: working, title: t('A person who does not exist, from those words'), onclick: async () => {
+            if (item.photo && !invented(item) && !window.confirm(t('The photo of {name} will be changed for the invented person. Go on?', {name: item.name}))) return;
+            try { await save(); state.jobs.push(await api.inventPerson(state.scene.id, item.id, item.description || '')); renderJobs(); pollJobs(); showCharacters(); } catch (error) { fail(error); }
+          }}, invented(item) ? t('Invent someone else') : t('Invent someone')),
+          item.photo && (style !== 'film' || invented(item)) ? h('button', {type: 'button', class: sheet ? 'plain small' : 'primary small', disabled: working, onclick: async () => {
+            try { await save(); state.jobs.push(await api.characterSheet(state.scene.id, item.id, style, model.value, '')); renderJobs(); pollJobs(); showCharacters(); } catch (error) { fail(error); }
+          }}, working ? t('Drawing…') : sheet ? t('Draw it again') : t('Draw the character')) : null,
+          sheet ? h('button', {type: 'button', class: 'plain small', title: t('This style without a fixed character'), onclick: () => { const sheets = {...item.sheets}; delete sheets[style]; changeObject(item, {sheets}); showCharacters(); }}, '✕') : null));
+    }));
+  };
+  refreshCharacters = showCharacters;
+  const suggest = () => { like = drawings.find((one) => one.style === style)?.path || ''; pick(); showCharacters(); };
   const model = h('select', {}, [['qwen_image_21_turbo_7B', t('Qwen Image 2.1 Turbo (8 steps, fast)')], ['qwen_image_21_7B', t('Qwen Image 2.1 (40 steps, best)')], ['qwen_image_edit_plus2_20B', 'Qwen Image Edit 2511'], ['h3', t('H3-Image (16 megapixels)')]]
     .map(([key, label]) => h('option', {value: key, selected: key === (remembered.model || 'qwen_image_21_turbo_7B')}, label)));
   const text = h('textarea', {class: 'field', style: 'min-height:54px', placeholder: t('E.g. pastel colours, evening light, thicker lines (optional)')});
+  suggest();
+  show();
+  const faces = h('input', {type: 'checkbox', checked: true});
   openDialog(h('h3', {}, t('Draw it: {label}', {label: frame.label})), picture, fieldRow(t('Style'), styleChips), fieldRow(t('It starts from'), source), sourceNote,
+    people.length ? h('div', {class: 'field-stack'}, h('span', {}, t('The characters, in this style')), characters, h('p', {class: 'note'}, t('From a photo, or invented from your words, each person becomes a character of this style, seen from the front, three-quarters and in profile: check it here, and every frame will use that face.'))) : null,
     drawings.length ? fieldRow(t('Same hand and characters as'), likeRow, t('Another drawing of this set: so the same person is the same character in every shot')) : h('p', {class: 'note'}, t('This will be the first drawing of the set: the next ones can copy its hand and its characters.')),
     fieldRow(t('More about the look'), text), fieldRow(t('Model'), model),
+    h('label', {class: 'check', title: t('A face seen from afar has few pixels: it is painted large, from its character, and put back. One more step for each person with a character')}, faces, t('Then the small faces again, from close up')),
     h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', type: 'button', onclick: async (event) => {
       const button = event.currentTarget;
       button.disabled = true;
       try {
         try { localStorage.setItem('previs3d:draw', JSON.stringify({style, model: model.value})); } catch { /* not kept */ }
         await save();
-        const job = await api.draw(state.scene.id, frame.id, {style, version: from, like, model: model.value, text: text.value.trim()});
+        const job = await api.draw(state.scene.id, frame.id, {style, version: from, like, model: model.value, text: text.value.trim(), faces: faces.checked});
         state.jobs.push(job);
         closeDialog();
         renderJobs();
@@ -7327,6 +7361,9 @@ function compareDialog(frame) {
       h('button', {class: 'plain', title: t('One more light pass over this version: one coherent light, shadows and real textures, without moving anything'),
         onclick: () => polishDialog(frame, version)}, t('Make it more real')),
       h('button', {class: 'plain', title: t('Draw this frame: anime, comic, watercolour…'), onclick: () => drawDialog(frame, version)}, t('Draw it…')),
+      drawnAs(frame, realistic[version]) ? h('button', {class: 'plain', title: t('Each face painted large, from its character, and put back in its place'), onclick: async () => {
+        try { state.jobs.push(await api.closeFaces(state.scene.id, frame.id, version)); closeDialog(); renderJobs(); renderFrames(); pollJobs(); } catch (error) { fail(error); }
+      }}, t('Faces from close up')) : null,
       h('button', {class: 'plain', title: t('Paint over the part that is wrong, say what is wrong: only that part is redone, the rest stays as it is'),
         onclick: () => fixRegionDialog(frame, version)}, t('Fix only this')),
       h('button', {class: 'plain', title: t('Compare it with the clay: a person missing or moved, a person too many, a large object missing (SAM 3)'),
@@ -9971,6 +10008,13 @@ async function finished(job) {
     return;
   }
   if (job.kind === 'film' && job.status === 'done') { toast(t('The realistic shot is ready: open «Moving shot».')); return; }  // v312
+  if (job.kind === 'sheet' && job.status === 'done') {  // v322
+    const local = findObject(job.result?.object);
+    if (local) changeObject(local, job.result.change);
+    refreshCharacters?.();
+    toast(job.result?.style ? t('The character is drawn: look at it before drawing the frame.') : t('Here is the invented person: if you like them, press «Draw the character».'));
+    return;
+  }
   if (job.kind === 'acting' && job.status === 'done') {  // v320
     const local = findObject(job.result?.object);
     if (local && local.face_moves === job.result.of?.face_moves) {

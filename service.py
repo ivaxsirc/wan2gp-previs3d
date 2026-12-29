@@ -5147,6 +5147,9 @@ def normalized_cameras(path: Path) -> Path:
 # v316 (the user, after an anime studio: a set can end drawn too, not only photographed): how each style looks, for a picture, and how a
 # moving shot in it is called. No studio, series or artist is named: only what the drawing is like.
 DRAW_STYLES = {
+    # v323 (the user: «not only anime, realistic too, and for everything»): as a film. Its people are invented ones (INVENTED)
+    "film": ("a frame of a live-action film: real skin, hair, cloth and materials, natural film light with real shadows, the depth of field of a cinema lens and fine film grain",
+             "A photorealistic cinematic single take of {seconds} seconds, real materials, real light and shadows."),
     "anime": ("a finished frame of a Japanese animated film: clean ink outlines, cel shading with one or two flat shadow tones, expressive eyes, hair drawn in clear locks, a painted background with soft light",
               "An animated single take in Japanese anime style of {seconds} seconds, clean ink outlines, cel shading, a painted background, fluid hand-drawn motion."),
     "anime_simple": ("a simple anime drawing: thin clean line art, flat colours without gradients, very little shading, simplified features and a plain, uncluttered background",
@@ -5158,6 +5161,8 @@ DRAW_STYLES = {
     "cartoon3d": ("a frame of a 3D animated family film: rounded stylised characters with large expressive eyes, soft materials, warm cinematic global illumination",
                   "A 3D animated film single take of {seconds} seconds, rounded stylised characters, soft materials, warm cinematic light."),
 }
+# v323: an invented person's picture: the film style takes its people only from these, never from the photo of somebody real
+INVENTED = "plates/invented_"
 EXPRESSION_WORDS = {"smile": "a soft closed-mouth smile", "grin": "a broad smile showing the teeth", "laugh": "laughing, the mouth open",
                     "surprise": "surprised, the eyebrows raised and the mouth open", "pucker": "puckered lips", "frown": "frowning, the brows drawn together",
                     "sad": "a sad face, the corners of the mouth turned down", "angry": "an angry face", "squint": "squinting",
@@ -6370,7 +6375,13 @@ class PrevisService:
             shaped = posed or front  # the picture the mesh was made from
             change = {"id": object_id, "model": src, "model_turn": 0, "model_photo": shaped}
             change.update(self._character_bind_pose(job, scene_id, shaped))  # v237: the pose it is in, so its arms move with the mannequin's
-            self._character_photo_pose(job, scene_id, change, front, shaped)  # v246: then in its photo's pose
+            # v324 (the user: «the 3D character stands: it has lost the position it had»): a figure already posed keeps its pose
+            current = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id), figure)
+            if str(current.get("pose") or "stand") != "stand" or current.get("joints"):
+                change.pop("pose", None)
+                change.pop("joints", None)
+            else:
+                self._character_photo_pose(job, scene_id, change, front, shaped)  # v246: then in its photo's pose
             if not figure.get("photo"):
                 change["photo"] = front
             self.store.patch_objects(scene_id, [change], author="models")
@@ -14951,6 +14962,165 @@ class PrevisService:
         found.sort(key=lambda entry: -entry[0])
         return [(alone, words) for _, alone, words in found[:limit]]
 
+    def invent_person(self, scene_id: str, object_id: str, text: str = "") -> dict[str, Any]:
+        """v323: somebody who does not exist, from words: their portrait becomes the figure's photo, for the film, the drawings and the face's preview."""
+        figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id and item.get("type") == "figure"), None)
+        if figure is None:
+            raise ValueError("Choose a figure first.")
+        said = re.sub(r"\s+", " ", str(text or figure.get("description") or "")).strip()[:500]
+
+        def work(job: Job) -> dict[str, Any]:
+            who = {"woman": "adult woman", "man": "adult man", "child": "girl" if figure.get("girl") else "boy"}.get(str(figure.get("body") or ""), "adult person")
+            age = f", about {int(figure['age'])} years old" if figure.get("age") else ""
+            hair = {"short": "short hair", "long": "long hair", "bun": "hair in a bun", "ponytail": "hair in a ponytail"}.get(str((figure.get("outfit") or {}).get("hair") or ""), "")
+            words = self._english(job, said).rstrip(". ")
+            prompt = (f"A studio portrait photograph of an invented {who}{age}, an ordinary face that belongs to nobody known{', with ' + hair if hair and 'hair' not in words.lower() else ''}{': ' + words if words else ''}. "
+                      f"Head and shoulders, from the front, looking at the camera, a calm neutral face with the mouth closed, a plain modest top, a plain light grey background, soft even light, sharp eyes, real skin texture. "
+                      f"One person only, no text, no watermark.")
+            model = self.config().get("photo_model") or "qwen_image_21_turbo_7B"
+            model = "qwen_image_21_turbo_7B" if model == EDIT_2511 else model
+            job.update(text="Inventing the person", progress=0.03)
+            settings = edit_settings(self.config(), model, "3:4", prompt, [])
+            settings.pop("image_refs", None)
+            settings["video_prompt_type"] = ""
+            made = next((path for path in self._generate(job, settings, 0.05, 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+            if made is None:
+                raise RuntimeError("The image model made no picture.")
+            kept = self.store.keep_file(scene_id, made, "plates", "invented_person")
+            change = {"photo": kept, "photo_before": "", "sheets": {}}
+            self.store.patch_objects(scene_id, [{"id": object_id, **change}], author="models")
+            return {"object": object_id, "change": change}
+
+        return self._start("sheet", scene_id, f"Character: {figure.get('name') or 'figure'}", work)
+
+    def character_sheet(self, scene_id: str, object_id: str, style: str, model: str = "", text: str = "") -> dict[str, Any]:
+        """v322 (the user: «the faces are what we lack»): the figure's person as a drawn character, from their photo: the head from the front, three-quarters
+        and in profile. Every drawing in that style takes the character from it, so that it is the same one in every shot."""
+        figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id and item.get("type") == "figure"), None)
+        if figure is None:
+            raise ValueError("Choose a figure first.")
+        if style not in DRAW_STYLES:
+            raise ValueError("Choose a style.")
+        if not figure.get("photo") or not (self.store.folder(scene_id) / figure["photo"]).is_file():
+            raise ValueError("Give the figure a real photo first (Who it is → Real photo).")
+        if style == "film" and not str(figure["photo"]).startswith(INVENTED):
+            raise ValueError("In film, the character is an invented person: press «Invent someone».")
+        model = model if model in EDIT_MODELS else "qwen_image_21_turbo_7B"
+
+        def work(job: Job) -> dict[str, Any]:
+            one = "<Picture 1>" if model == "h3" else "<image1>"
+            who = {"woman": "woman", "man": "man", "child": "child"}.get(str(figure.get("body") or ""), "person")
+            look = re.sub(r",? (?:and )?a (?:painted|plain, uncluttered) background(?: with soft light)?", "", DRAW_STYLES[style][0])  # the sheet has its own plain one
+            more = " ".join(filter(None, [self._english(job, str(figure.get("description") or "")).rstrip(". "), self._english(job, re.sub(r"\s+", " ", text)[:400]).rstrip(". ")]))
+            prompt = (f"Character sheet of one single character on a plain light grey background: the {who} of {one} {'photographed as in' if style == 'film' else 'drawn as'} {look}. Three drawings of the head and shoulders side by side, all the same size: "
+                      f"on the left from the front, in the middle in three-quarter view, on the right in full profile. A calm, neutral face. The character keeps what makes the {who} of {one} recognisable: the shape of the face and jaw, "
+                      f"the eyes and eyebrows, the nose, the mouth, the hairline, the hairstyle and hair colour, and the apparent age. Exactly the same face and hair in the three drawings.{' The ' + who + ': ' + more + '.' if more else ''} "
+                      f"Plain simple collar. {'Three real photographs of the same person in the same soft light' if style == 'film' else 'Drawn, not a photograph'}; no text, no labels, no watermark.")
+            job.update(text="Drawing the character", progress=0.02)
+            settings = edit_settings(self.config(), model, "16:9", prompt, [str(rgb_copy(self.store.resolve(scene_id, figure["photo"])))], lora_scale=0.0)
+            if model != "h3":
+                settings.update({"activated_loras": [], "loras_multipliers": ""})
+            made = next((path for path in self._generate(job, settings, 0.05, 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+            if made is None:
+                raise RuntimeError("The image model made no picture.")
+            kept = self.store.keep_file(scene_id, made, "plates", f"sheet_{style}")
+            current = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id), {})
+            sheets = {**(current.get("sheets") or {}), style: kept}
+            self.store.patch_objects(scene_id, [{"id": object_id, "sheets": sheets}], author="models")
+            return {"object": object_id, "style": style, "change": {"sheets": sheets}}
+
+        return self._start("sheet", scene_id, f"Character: {figure.get('name') or 'figure'}", work)
+
+    def _close_faces(self, job: Job, scene_id: str, frame: dict[str, Any], picture: Path, style: str, model: str, smallest: float = 1.0) -> Path | None:
+        """v324 (the user: «from far away it does not make the face well»): a small face has too few pixels for the model. Each head whose character
+        has its sheet is cut out, painted large next to the sheet, and put back where it was. None when there is nothing to do. smallest: heads
+        taller than this part of the picture are left (they are large enough already)."""
+        from PIL import Image, ImageDraw, ImageFilter
+        now = {item["id"]: item for item in self.store.get(scene_id).get("objects") or []}
+        folder, film = self.store.folder(scene_id), style == "film"
+        heads = []
+        for entry in frame.get("figures") or []:
+            item, head = now.get(entry["id"]) or {}, entry.get("head")
+            sheet = (item.get("sheets") or {}).get(style)
+            if sheet and (folder / sheet).is_file() and isinstance(head, list) and len(head) == 3 and entry.get("face", True) and 0.01 < head[2] < smallest:
+                heads.append((entry, item, sheet, head))
+        if not heads:
+            return None
+        with Image.open(picture) as opened:
+            whole = opened.convert("RGB")
+        named = lambda number: f"<Picture {number}>" if model == "h3" else f"<image{number}>"  # noqa: E731
+        done = 0
+        for number, (entry, item, sheet, (u, v, size)) in enumerate(sorted(heads, key=lambda one: -(one[0].get("distance") or 0))):  # the nearest one last
+            job.update(text=f"The face of {item.get('name') or 'the character'}, from close up")
+            half = max(48, round(size * whole.height * 1.25))
+            cx, cy = min(max(round(u * whole.width), half), max(half, whole.width - half)), min(max(round(v * whole.height), half), max(half, whole.height - half))
+            box = (max(0, cx - half), max(0, cy - half), min(whole.width, cx + half), min(whole.height, cy + half))
+            side = min(box[2] - box[0], box[3] - box[1])
+            box = (box[0], box[1], box[0] + side, box[1] + side)
+            piece = whole.crop(box)
+            large = folder / "frames" / f"closeface_{uuid.uuid4().hex[:6]}.png"
+            piece.resize((1024, 1024), Image.LANCZOS).save(large)
+            who = {"woman": "woman", "man": "man", "child": "child"}.get(str(item.get("body") or ""), "person")
+            text = (f"Repaint only the face and hair of the {who} in the middle of {named(1)} with full detail and sharpness: this is the character of the character sheet {named(2)}, with exactly that face, features and hairstyle. "
+                    f"Keep from {named(1)} the size and place of the head, the angle it is seen from, the direction of the gaze, the expression, wet hair if it is wet, the light and its colours, and everything else in it: "
+                    f"the other people, the clothes, the hands and the background do not change. {'A real photograph, natural skin, no drawing.' if film else f'The same drawing style: {DRAW_STYLES[style][0]}.'} No text, no frame, one single picture.")
+            settings = edit_settings(self.config(), model, "1:1", text, [str(large), str(rgb_copy(self.store.resolve(scene_id, sheet)))], lora_scale=0.0)
+            if model != "h3":
+                settings.update({"activated_loras": [], "loras_multipliers": ""})
+            try:
+                made = next((path for path in self._generate(job, settings, 0.6, 0.98) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+            except RuntimeError as error:
+                if job.cancelled:
+                    raise
+                print(f"[Previs 3D] The face of {item.get('name')} could not be painted from close up: {error}")
+                continue
+            finally:
+                large.unlink(missing_ok=True)
+            if made is None:
+                continue
+            with Image.open(made) as opened:
+                fresh = np.asarray(opened.convert("RGB").resize((side, side), Image.LANCZOS)).astype(np.float32)
+            old = np.asarray(piece).astype(np.float32)
+            mask = Image.new("L", (side, side), 0)
+            hx, hy, r = u * whole.width - box[0], v * whole.height - box[1], size * whole.height
+            ImageDraw.Draw(mask).ellipse((hx - r * 0.72, hy - r * 0.78, hx + r * 0.72, hy + r * 0.78), fill=255)
+            soft = np.asarray(mask.filter(ImageFilter.GaussianBlur(max(2, r * 0.12)))).astype(np.float32)[..., None] / 255
+            ring = (soft[..., 0] > 0.02) & (soft[..., 0] < 0.6)
+            if ring.any():  # the same tone as the picture where they meet
+                fresh += np.clip(old[ring].mean(axis=0) - fresh[ring].mean(axis=0), -18, 18)
+            whole.paste(Image.fromarray(np.clip(fresh * soft + old * (1 - soft), 0, 255).astype(np.uint8)), box[:2])
+            done += 1
+        if not done:
+            return None
+        target = folder / "frames" / f"faces_{uuid.uuid4().hex[:6]}.png"
+        whole.save(target)
+        return target
+
+    def close_faces(self, scene_id: str, frame_id: str, version: int = -1, model: str = "") -> dict[str, Any]:
+        """v324: the faces of a version made in a style, again and from close up, as a new version."""
+        frame = next((item for item in self.store.frames(scene_id) if item["id"] == frame_id), None)
+        versions = (frame or {}).get("realistic") or []
+        if not versions:
+            raise ValueError("This frame has no realistic picture yet.")
+        version = version if 0 <= version < len(versions) else len(versions) - 1
+        style = (frame.get("drawn") or {}).get(versions[version])
+        if style not in DRAW_STYLES:
+            raise ValueError("This is for pictures made with «Style».")
+        if not any(entry.get("head") for entry in frame.get("figures") or []):
+            raise ValueError("This frame was captured before this version: capture it again and make it again.")
+        model = model if model in EDIT_MODELS else "qwen_image_21_turbo_7B"
+
+        def work(job: Job) -> dict[str, Any]:
+            again = self._close_faces(job, scene_id, frame, self.store.resolve(scene_id, versions[version]), style, model)
+            if again is None:
+                raise RuntimeError("No face to redo: each person needs their character in this style, and their face has to be seen.")
+            updated = self.store.add_realistic(scene_id, frame_id, again, f"The faces of version {version + 1} again, from close up")
+            path = updated["realistic"][-1]
+            self.store.update_frame(scene_id, frame_id, drawn={**(updated.get("drawn") or {}), path: style})
+            return {"frame": frame_id, "picture": path, "drawn": style}
+
+        return self._start("realistic", scene_id, f"Faces: {frame.get('label') or frame.get('camera_name') or 'frame'}", work)
+
     def draw(self, scene_id: str, frame_id: str, options: dict[str, Any]) -> dict[str, Any]:
         """v316: a frame drawn in another style (DRAW_STYLES), as a new version of it. options: style, version (-1: straight from the clay),
         model, text (more about the look), like (a drawn picture of the set: the same hand, and the same characters)."""
@@ -14969,17 +15139,27 @@ class PrevisService:
             raise ValueError("That drawing is no longer in the set.")
         model = str(options.get("model") or "")
         model = model if model in EDIT_MODELS else "qwen_image_21_turbo_7B"
+        film = style == "film"
         people = self._photo_figures(scene_id, frame) if clay else []
         objects = {item["id"]: item for item in (frame.get("snapshot") or {}).get("objects") or []}
         now = {item["id"]: item for item in self.store.get(scene_id).get("objects") or []}
         shown = sorted((entry for entry in frame.get("figures") or [] if entry.get("visible", True) and entry["id"] in objects), key=lambda entry: float(entry.get("x", 0.5)))
+        had = {item["id"] for item in people}
+        if clay:
+            people += [{**objects[entry["id"]], "photo": now[entry["id"]]["photo"]} for entry in shown if entry["id"] not in had and (now.get(entry["id"]) or {}).get("photo") and (self.store.folder(scene_id) / now[entry["id"]]["photo"]).is_file()]
+        for item in people:  # the photo as it is now (given after the capture too)
+            item["photo"] = (now.get(item["id"]) or item).get("photo") or item["photo"]
+        if film:
+            people = [item for item in people if str(item["photo"]).startswith(INVENTED)]
+        folder = self.store.folder(scene_id)
+        sheets = {key: item["sheets"][style] for key, item in now.items() if (item.get("sheets") or {}).get(style) and (folder / item["sheets"][style]).is_file()}
         place = str(self.store.get(scene_id).get("prompt") or "").strip().rstrip(".")
 
         def work(job: Job) -> dict[str, Any]:
             named = lambda number: f"<Picture {number}>" if model == "h3" else f"<image{number}>"  # noqa: E731
             most = 3 if model == EDIT_2511 else 8
             job.update(text="Drawing the frame", progress=0.02)
-            refs, lines = [str(rgb_copy(picture))], [f"Redraw {named(1)} as {DRAW_STYLES[style][0]}."]
+            refs, lines = [str(rgb_copy(picture))], [f"{'Turn' if film else 'Redraw'} {named(1)} {'into' if film else 'as'} {DRAW_STYLES[style][0]}."]
             lines.append("Keep exactly the same camera, framing and perspective, the same place, every object where it is, and each person's position, size, pose, "
                          "gesture, facial expression and the direction they look in. Add nothing and remove nothing.")
             if clay:
@@ -14988,27 +15168,40 @@ class PrevisService:
                     lines.append(f"The scene: {self._english(job, place).rstrip('.')}.")
             if like:
                 refs.append(str(rgb_copy(self.store.resolve(scene_id, like))))
-                lines.append(f"{named(2)} is another shot of the same film: use exactly its drawing style, line, shading and palette. Any person who is in both is the same character: the same face, hair, "
+                lines.append(f"{named(2)} is another shot of the same film: use exactly its {'light, colours, lens and grain' if film else 'drawing style, line, shading and palette'}. Any person who is in both is the same character: the same face, hair, "
                              f"colours and clothes as there. Do not copy its framing, its poses or its place.")
-            if clay:
+            if clay or sheets:
                 where = lambda index: "" if len(shown) == 1 else f" ({['first', 'second', 'third', 'fourth', 'fifth', 'sixth'][index]} from the left)" if index < 6 else ""  # noqa: E731
                 photos = {item["id"]: item["photo"] for item in people}
                 for index, entry in enumerate(shown):
-                    item = {**objects[entry["id"]], **{key: value for key, value in (now.get(entry["id"]) or {}).items() if key in ("description", "clothes", "expression")}}
+                    item = {**objects[entry["id"]], **{key: value for key, value in (now.get(entry["id"]) or {}).items() if key in ("description", "clothes", "expression", "body", "girl", "outfit", "human")}}
                     words = [self._english(job, str(item.get(key) or "")).rstrip(". ") for key in ("description", "clothes")]
                     feeling = expression_words(item.get("expression"))
                     said = "; ".join(filter(None, [words[0], f"wearing {words[1]}" if words[1] else "", self._english(job, feeling) if feeling else ""]))
                     kind = {"woman": "woman", "man": "man", "child": "girl" if item.get("girl") else "boy"}.get(str(item.get("body") or ""), "person")
-                    line = f"The {kind}{where(index)}{': ' + said if said else ''}."
+                    # v322 (a man in the water came out as a girl with long hair): said plainly, with the hair the clay has
+                    sex = {"woman": "female", "man": "male, with a man's face and build"}.get(kind, "")
+                    hair = {"short": "short hair", "long": "long hair", "bun": "hair in a bun", "ponytail": "hair in a ponytail"}.get(str((item.get("outfit") or {}).get("hair") or "") if item.get("human") else "", "")
+                    sheet = sheets.get(entry["id"])
+                    if not clay and not sheet:
+                        continue
+                    traits = ", ".join(filter(None, [sex, hair if not sheet and entry["id"] not in photos else ""]))
+                    line = f"The {kind}{where(index)}{' (' + traits + ')' if traits else ''}{': ' + said if said else ''}."
+                    if sheet and len(refs) < most:
+                        refs.append(str(rgb_copy(self.store.resolve(scene_id, sheet))))
+                        line += (f" This is the character of the character sheet {named(len(refs))}: {'show' if film else 'draw'} exactly that character's face, features and hairstyle, turned to the angle of this shot"
+                                 f"{'' if clay else ', in place of the face and hair they have now'}; the pose, the gaze and the clothes stay those of this shot, and the sheet's layout is not copied.")
+                        lines.append(line)
+                        continue
                     if entry["id"] in photos and len(refs) < most:
                         refs.append(str(rgb_copy(self.store.resolve(scene_id, photos[entry["id"]]))))
-                        line += f" Their likeness (face, hair{'' if words[1] else ', clothes'}) is the person of {named(len(refs))}, drawn in this style; not that picture's pose or background."
-                    if said or entry["id"] in photos:
+                        line += f" Their likeness (face, hair{'' if words[1] else ', clothes'}) is the person of {named(len(refs))}{'' if film else ', drawn in this style'}; not that picture's pose or background."
+                    if said or traits or entry["id"] in photos:
                         lines.append(line)
             more = self._english(job, re.sub(r"\s+", " ", str(options.get("text") or "")).strip()[:600]).rstrip(". ")
             if more:
                 lines.append(f"{more}.")
-            lines.append("One coherent drawing, no photograph, no text, no watermark.")
+            lines.append("One coherent photograph, no drawing, no 3D render, no text, no watermark." if film else "One coherent drawing, no photograph, no text, no watermark.")
             text = " ".join(lines)
             settings = edit_settings(self.config(), model, frame.get("aspect") or "16:9", text, refs, lora_scale=0.0)  # the realism LoRA would undo the drawing
             if model != "h3":
@@ -15018,7 +15211,13 @@ class PrevisService:
                 raise RuntimeError("The image model made no picture.")
             updated = self.store.add_realistic(scene_id, frame_id, made, f"Drawn ({style}, from {'the clay' if clay else f'version {version + 1}'}, {model})\n{text}")
             path = updated["realistic"][-1]
-            self.store.update_frame(scene_id, frame_id, drawn={**(updated.get("drawn") or {}), path: style})
+            updated = self.store.update_frame(scene_id, frame_id, drawn={**(updated.get("drawn") or {}), path: style})
+            if options.get("faces", True):
+                again = self._close_faces(job, scene_id, updated, self.store.resolve(scene_id, path), style, model, smallest=0.3)
+                if again is not None:
+                    updated = self.store.add_realistic(scene_id, frame_id, again, f"The faces of version {len(updated['realistic'])} again, from close up")
+                    path = updated["realistic"][-1]
+                    self.store.update_frame(scene_id, frame_id, drawn={**(updated.get("drawn") or {}), path: style})
             return {"frame": frame_id, "picture": path, "drawn": style}
 
         return self._start("realistic", scene_id, f"Drawing: {frame.get('label') or frame.get('camera_name') or 'frame'}", work)

@@ -281,10 +281,19 @@ On a realistic picture:
 
 ### Draw it: anime, comic, watercolour
 
-The **Drawing** button of each frame (or **Draw it…** while you look at a version) draws it in another style: **anime**, **simple anime** (clean
+The **Style** button of each frame (or **Draw it…** while you look at a version) draws it in another style: **anime**, **simple anime** (clean
 lines, flat colours), **comic**, **watercolour** or **3D cartoon**. It can start from the clay or from a finished realistic picture, which usually
 comes out better. The drawing is kept as one more version. From the second one on, choose an earlier drawing in **Same hand and characters as**,
 so that everyone is the same character in every shot. A **Moving shot** that begins on a drawing comes out drawn too.
+
+To fix the faces, give each person a **Photo** in the **Style** window and press **Draw the character**: it comes out from the front,
+three-quarters and in profile in that style. If you like it, every drawing in that style will use that face, also over a finished version.
+
+With **Like a film (realistic)** the same frame comes out as if filmed, also from a drawing. Its people are **invented**: write how they are,
+press **Invent someone**, then **Draw the character**, and they will be the same in every shot.
+
+Faces seen from afar are redone by themselves: each one is painted large from its character and put back. You can also ask for it later,
+with **Faces from close up**, while you look at a version.
 
 ### People who are not standing
 

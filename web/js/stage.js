@@ -2539,12 +2539,18 @@ export class Stage {
       const gaze = look.dot(toLens) > 0.75 ? 'camera' : look.y > 0.6 ? 'up' : look.y < -0.55 ? 'down' : look.dot(right) >= 0 ? 'right' : 'left';
       // How the limbs are held, measured on the posed mannequin: the angle between the thighs, and how far each arm is from the body.
       const at = (name) => entry.figure.joints[name].getWorldPosition(new THREE.Vector3());
+      // v324: where the head is in the picture (its middle and its height, in parts of the frame's), and whether its face is seen
+      const tall = 0.25 * (entry.data.height || 1.75) / 1.75;
+      const skull = entry.figure.joints.head.localToWorld(new THREE.Vector3(0, 0.1, 0)).sub(head).normalize().multiplyScalar(tall * 0.42).add(head);
+      const middle = skull.clone().project(camera), upward = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(tall);
+      const headSize = Math.abs(skull.clone().add(upward).project(camera).y - middle.y) / 2;
+      const headAt = middle.z < 1 && Math.abs(middle.x) < 1.05 && Math.abs(middle.y) < 1.05 ? [round((middle.x + 1) / 2, 4), round((1 - middle.y) / 2, 4), round(headSize, 4)] : null;
       const along = (from, to) => at(to).sub(at(from)).normalize();
       const legs = Math.round(along('l_hip', 'l_knee').angleTo(along('r_hip', 'r_knee')) / DEG);
       const spine = at('hips').sub(at('neck')).normalize();  // from the neck down the body
       const arms = Math.round((along('l_shoulder', 'l_elbow').angleTo(spine) + along('r_shoulder', 'r_elbow').angleTo(spine)) / 2 / DEG);
       figures.push({id: entry.data.id, name: entry.data.name, body: entry.data.body || 'man', cast: entry.data.cast || '', description: entry.data.description || '',
-        x: round((body.x + 1) / 2, 3), visible, distance: round(distance, 2), gaze, legs, arms, facing: facing.dot(toCamera) > 0.5 ? 'towards the camera' : facing.dot(toCamera) < -0.5 ? 'away from the camera' : 'in profile'});
+        x: round((body.x + 1) / 2, 3), visible, distance: round(distance, 2), head: headAt, face: look.dot(toLens) > -0.3, gaze, legs, arms, facing: facing.dot(toCamera) > 0.5 ? 'towards the camera' : facing.dot(toCamera) < -0.5 ? 'away from the camera' : 'in profile'});
     }
     return figures;
   }

@@ -285,10 +285,19 @@ Sobre una imatge realista:
 
 ### Dibuixar-la: anime, còmic, aquarel·la
 
-El botó **Dibuix** de cada fotograma (o **Dibuixa-la…** quan mires una versió) el dibuixa en un altre estil: **anime**, **anime senzill** (línia
+El botó **Estil** de cada fotograma (o **Dibuixa-la…** quan mires una versió) el dibuixa en un altre estil: **anime**, **anime senzill** (línia
 neta i colors plans), **còmic**, **aquarel·la** o **dibuixos en 3D**. Pot partir del fang o d'una imatge realista ja feta, que sol sortir millor.
 El dibuix es guarda com una versió més. A partir del segon, tria a **Mateix traç i personatges que** un dibuix anterior, perquè tothom sigui el
 mateix personatge a tots els plans. Un **Pla en moviment** que comença amb un dibuix també surt dibuixat.
+
+Per fixar les cares, a la finestra d'**Estil** posa una **Foto** a cada persona i prem **Dibuixa el personatge**: surt de cara, de tres quarts i de
+perfil en aquell estil. Si t'agrada, tots els dibuixos en aquest estil faran servir aquella cara, també sobre una versió ja feta.
+
+Amb **Com una pel·lícula (realista)** el mateix fotograma surt com filmat, també a partir d'un dibuix. Les persones són **inventades**: escriu com són
+i prem **Inventa algú**, després **Dibuixa el personatge**, i seran les mateixes a tots els plans.
+
+Les cares de lluny es repassen soles: cada una es pinta gran a partir del seu personatge i es torna a posar al lloc. També ho pots demanar
+després, amb **Cares de prop**, mirant una versió.
 
 ### Persones que no estan dretes
 

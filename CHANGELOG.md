@@ -1,5 +1,20 @@
 # Previs 3D: versions / versions
 
+## v324
+- **El personatge 3D ja no perd la postura.** Si la figura estava estirada, asseguda o posada a mà, s'hi queda.
+- **Cares de prop.** Quan una cara es veu de lluny, surt amb pocs detalls. Ara es pinta gran, a partir de la fitxa del personatge, i es torna a posar al seu lloc. Es fa sol en acabar un fotograma amb «Estil», i també hi ha el botó **Cares de prop** en qualsevol versió. Cal que el fotograma sigui capturat amb aquesta versió.
+
+## v323
+- **Com una pel·lícula.** El botó «Dibuix» ara es diu **Estil** i té una opció nova, **Com una pel·lícula (realista)**: surt com filmat, directe del fang o a partir d'un dibuix ja fet, amb els mateixos personatges a tots els plans.
+- **Inventa algú.** Escrius com és la persona i en surt una que no existeix. Serveix per a la pel·lícula, l'anime i tots els estils, i també per a «La foto que actua».
+- En «Com una pel·lícula», les cares són sempre de persones inventades. «Realista» continua igual que abans.
+- Si poses la foto després de capturar el fotograma, també es fa servir.
+
+## v322
+- **Els personatges, dibuixats.** A la finestra de **Dibuix**, cada persona del fotograma pot tenir una foto i un botó **Dibuixa el personatge**: la converteix en un personatge d'aquell estil, vist de cara, de tres quarts i de perfil. El mires, i tots els plans fan servir aquella cara.
+- Serveix també per **canviar les cares d'un dibuix ja fet**: parteix d'aquella versió i només canvia la cara i el cabell.
+- **Arreglat:** un home podia sortir dibuixat com una noia. Ara es diu clarament si és home o dona i quin cabell porta la figura.
+
 ## v321
 - **El moviment, amb paraules.** A la pestanya **Moviment**, **Digues-ho amb paraules…**: escrius què ha de fer la persona («camina tres passes, s'atura i mira enrere»), WanGP en fa un vídeo senzill amb H3 i la figura el copia. No cal gravar res.
 - **Acció ràpida** fa el vídeo a càmera lenta, i la figura el fa a velocitat normal.

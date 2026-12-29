@@ -739,6 +739,30 @@ def create_app(service) -> FastAPI:
         """v293: WinkyUpscaler 2's weights."""
         return service.install_winky(scene)
 
+    @app.post("/api/scenes/{scene_id}/frames/{frame_id}/close-faces")
+    def close_faces(scene_id: str, frame_id: str, version: int = Body(-1, embed=True), model: str = Body("", embed=True)):
+        """v324: the faces of a version again, from close up."""
+        try:
+            return service.close_faces(scene_id, frame_id, version, model)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/invent")
+    def invent_person(scene_id: str, object_id: str, text: str = Body("", embed=True)):
+        """v323: a person who does not exist, from words, for a figure."""
+        try:
+            return service.invent_person(scene_id, object_id, text)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/sheet")
+    def character_sheet(scene_id: str, object_id: str, style: str = Body(..., embed=True), model: str = Body("", embed=True), text: str = Body("", embed=True)):
+        """v322: the figure's person as a drawn character."""
+        try:
+            return service.character_sheet(scene_id, object_id, style, model, text)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
     @app.post("/api/scenes/{scene_id}/frames/{frame_id}/draw")
     def draw(scene_id: str, frame_id: str, options: dict = Body(...)):
         """v316: a frame drawn as anime, comic, watercolour… as a new version of it."""

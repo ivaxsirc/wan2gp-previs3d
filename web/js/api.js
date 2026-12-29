@@ -185,6 +185,9 @@ export const api = {
   removeVersion: (id, frameId, index) => call('DELETE', `${BASE}/scenes/${id}/frames/${frameId}/realistic/${index}`),
   prepareCapture: (id, frameId, options) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/prepare`, options),
   describeCapture: (id, frameId) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/describe-capture`),
+  closeFaces: (id, frameId, version) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/close-faces`, {version}),  // v324
+  inventPerson: (id, objectId, text) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/invent`, {text}),  // v323
+  characterSheet: (id, objectId, style, model, text) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/sheet`, {style, model, text}),  // v322
   draw: (id, frameId, options) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/draw`, options),  // v316
   polish: (id, frameId, version, change, model = '', room = '', style = '', snapback = false, simple = true, mood = '', fix = '', loraScale = 1, finish = false, creativity = 3, styleUse = 'look', keepPeople = true) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/polish`, {version, change, model, room, style, snapback, simple, mood, fix, lora_scale: loraScale, finish, creativity, style_use: styleUse, keep_people: keepPeople}),
   sharpen: (id, frameId, version, creativity = 3) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/sharpen`, {version, creativity}),  // v226

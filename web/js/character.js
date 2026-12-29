@@ -41,9 +41,23 @@ function fitted(model, figure, height, turn) {
   const box = new THREE.Box3().setFromObject(copy);
   const size = box.getSize(new THREE.Vector3());
   const scale = height / Math.max(1e-6, size.y);
-  const hips = figure.joints.hips.getWorldPosition(new THREE.Vector3());
-  const bodyInverse = new THREE.Matrix4().copy(figure.body.matrixWorld).invert();
+  // v325 (the user's lying woman, all torn): fitted in the figure's own space. In the world's, a figure already turned in the set had its mesh
+  // tied a quarter turn away from its skeleton
+  figure.body.updateMatrix();
+  const hips = figure.joints.hips.getWorldPosition(new THREE.Vector3()).applyMatrix4(new THREE.Matrix4().copy(figure.body.matrixWorld).invert()).applyMatrix4(figure.body.matrix);
+  const bodyInverse = new THREE.Matrix4().copy(figure.body.matrix).invert();
   const centre = box.getCenter(new THREE.Vector3());
+  // over the hips goes the middle of the head and the chest, not of everything: a dress with a train has its middle far behind the person
+  const upper = {x: 0, z: 0, n: 0}, seen = new THREE.Vector3();
+  copy.traverse((child) => {
+    if (!child.isMesh) return;
+    const p = child.geometry.attributes.position, step = Math.max(1, Math.floor(p.count / 20000));
+    for (let i = 0; i < p.count; i += step) {
+      seen.fromBufferAttribute(p, i).applyMatrix4(child.matrixWorld);
+      if (seen.y > box.min.y + size.y * 0.72) { upper.x += seen.x; upper.z += seen.z; upper.n++; }
+    }
+  });
+  if (upper.n > 30) { centre.z = upper.z / upper.n; if (Math.abs(upper.x / upper.n - centre.x) > size.y * 0.06) centre.x = upper.x / upper.n; }
   const place = new THREE.Matrix4().makeTranslation(hips.x, 0, hips.z).multiply(new THREE.Matrix4().makeScale(scale, scale, scale))
     .multiply(new THREE.Matrix4().makeTranslation(-centre.x, -box.min.y, -centre.z));
   const meshes = [];
@@ -102,6 +116,114 @@ function bind(model, figure, height, turn, bound = {}) {
     mesh.weights = weights;
   }
   return {meshes, rest, joints: BONES.map(([joint]) => joint)};
+}
+
+// v325: the bones of each point of a character's mesh, more carefully than «the nearest»: a long skirt goes with the hips and both legs as one
+// cloth; a hand resting on it does not take it along; and the weights run smoothly over the mesh, so that no part tears from the next.
+// weights: 17 numbers a point (human.joints' order). arms: whether a point is mostly an arm's.
+function clothWeights(mesh, human, segments, partOf, height) {
+  const position = mesh.geometry.attributes.position, count = position.count, bones = human.joints.length, at = (name) => human.joints.indexOf(name);
+  // points in the same place (the seams of the texture) are one
+  const same = new Uint32Array(count), first = new Map();
+  let points = 0;
+  const where = [];
+  for (let i = 0; i < count; i++) {
+    const key = `${Math.round(position.getX(i) * 5000)},${Math.round(position.getY(i) * 5000)},${Math.round(position.getZ(i) * 5000)}`;
+    let n = first.get(key);
+    if (n === undefined) { n = points++; first.set(key, n); where.push(i); }
+    same[i] = n;
+  }
+  const index = mesh.geometry.index, corner = (k) => same[index ? index.getX(k) : k], corners = index ? index.count : count;
+  const links = Array.from({length: points}, () => []);
+  for (let k = 0; k < corners; k += 3) {
+    const a = corner(k), b = corner(k + 1), c = corner(k + 2);
+    links[a].push(b, c); links[b].push(a, c); links[c].push(a, b);
+  }
+  const by = Object.fromEntries(segments.map((segment) => [segment.joint, segment])), p = new THREE.Vector3();
+  const surface = (joint) => Math.max(0, distanceToSegment(p, by[joint].a, by[joint].b) - by[joint].radius);
+  const legs = ['l_hip', 'l_knee', 'r_hip', 'r_knee'], arms = {l: ['l_shoulder', 'l_elbow', 'l_wrist'], r: ['r_shoulder', 'r_elbow', 'r_wrist']}, k = height / 1.75;
+  const hipY = (by.l_hip.a.y + by.r_hip.a.y) / 2, kneeY = (by.l_knee.a.y + by.r_knee.a.y) / 2, footY = Math.min(by.l_ankle.a.y, by.r_ankle.a.y);
+  // a skirt: between the hips and the feet, much of the mesh is far from the legs, or right between them
+  let below = 0, loose = 0;
+  for (let n = 0; n < points; n++) {
+    p.fromBufferAttribute(position, where[n]);
+    if (p.y > hipY - 0.12 * k || p.y < footY + 0.06 * k) continue;
+    if (Math.min(...arms.l.map(surface), ...arms.r.map(surface)) < 0.03 * k) continue;
+    below++;
+    const near = Math.min(...legs.map(surface));
+    if (near > 0.055 * k) loose++;
+  }
+  const skirt = below > 50 && loose / below > 0.33;
+  const middleX = (by.l_hip.a.x + by.r_hip.a.x) / 2, apart = Math.abs(by.l_hip.a.x - by.r_hip.a.x) || 0.18, leftIs = Math.sign(by.l_hip.a.x - by.r_hip.a.x) || 1;
+  let weights = new Float32Array(points * bones);
+  const ramp = (v) => { const u = Math.max(0, Math.min(1, v)); return u * u * (3 - 2 * u); };
+  for (let n = 0; n < points; n++) {
+    const i = where[n];
+    p.fromBufferAttribute(position, i);
+    const armNear = Math.min(...arms.l.map(surface), ...arms.r.map(surface)), others = segments.filter((segment) => !/_(shoulder|elbow|wrist)$/.test(segment.joint)).map((segment) => surface(segment.joint));
+    const own = partOf(human.joints[mesh.strongest[i]]);
+    if (skirt && p.y < hipY + 0.02 * k && !(own.endsWith('_arm') && armNear < 0.022 * k)) {
+      const down = ramp((hipY + 0.02 * k - p.y) / (0.28 * k)), shin = ramp((kneeY + 0.08 * k - p.y) / (0.2 * k)), left = ramp(0.5 + leftIs * (p.x - middleX) / (apart * 2.4));
+      weights[n * bones + at('hips')] = 1 - down;
+      for (const [side, share] of [['l', left], ['r', 1 - left]]) {
+        weights[n * bones + at(`${side}_hip`)] = down * share * (1 - shin);
+        weights[n * bones + at(`${side}_knee`)] = down * share * shin;
+      }
+    } else if (own.endsWith('_arm') && armNear > 0.09 * k && Math.min(...others) < armNear + 0.05 * k) {
+      const nearest = segments.filter((segment) => !/_(shoulder|elbow|wrist)$/.test(segment.joint)).reduce((a, b) => (surface(a.joint) <= surface(b.joint) ? a : b));
+      weights[n * bones + at(nearest.joint)] = 1;
+    } else for (let s = 0; s < 4; s++) weights[n * bones + human.bones[mesh.nearest[i] * 4 + s]] += human.weights[mesh.nearest[i] * 4 + s];
+  }
+  const armBones = human.joints.map((name) => /_(shoulder|elbow|wrist)$/.test(name));
+  const armShare = (n) => { let sum = 0; for (let b = 0; b < bones; b++) if (armBones[b]) sum += weights[n * bones + b]; return sum; };
+  // smooth over the mesh, but not between an arm and what it only touches (its armpit is on the trunk side of the shoulder: that one does)
+  const isArm = Uint8Array.from({length: points}, (_, n) => (armShare(n) > 0.5 ? 1 : 0));
+  // a fingertip left on the skirt, a bit of cloth left on a hand: a small island goes with what is round it
+  const island = new Int32Array(points).fill(-1);
+  for (let n = 0; n < points; n++) {
+    if (island[n] >= 0) continue;
+    const found = [n];
+    let borders = 0;
+    island[n] = n;
+    for (let q = 0; q < found.length; q++) for (const other of links[found[q]]) {
+      if (isArm[other] !== isArm[n]) borders++;
+      else if (island[other] < 0) { island[other] = n; found.push(other); }
+    }
+    if (!borders || found.length > points * 0.012) continue;
+    for (const m of found) {
+      const i = where[m], source = found.map((one) => links[one].find((other) => isArm[other] !== isArm[n])).find((other) => other !== undefined);
+      p.fromBufferAttribute(position, i);
+      weights.copyWithin(m * bones, source * bones, (source + 1) * bones);
+    }
+    const now = 1 - isArm[n];
+    for (const m of found) isArm[m] = now;
+  }
+  const shoulderY = Math.min(by.l_shoulder.a.y, by.r_shoulder.a.y) - 0.13 * k;
+  const joins = (a, b) => isArm[a] === isArm[b] || (position.getY(where[a]) > shoulderY && position.getY(where[b]) > shoulderY);
+  for (let turn = 0; turn < 14; turn++) {
+    const next = new Float32Array(weights.length);
+    for (let n = 0; n < points; n++) {
+      let used = 1;
+      for (let b = 0; b < bones; b++) next[n * bones + b] = weights[n * bones + b];
+      for (const other of links[n]) if (joins(n, other)) { used++; for (let b = 0; b < bones; b++) next[n * bones + b] += weights[other * bones + b]; }
+      for (let b = 0; b < bones; b++) next[n * bones + b] /= used;
+    }
+    weights = next;
+  }
+  // the four that matter most, for each point of the mesh
+  mesh.bones4 = new Uint8Array(count * 4);
+  mesh.weights4 = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const n = same[i], order = Array.from({length: bones}, (_, b) => b).sort((a, b) => weights[n * bones + b] - weights[n * bones + a]).slice(0, 4);
+    const all = order.reduce((sum, b) => sum + weights[n * bones + b], 0) || 1;
+    order.forEach((b, s) => { mesh.bones4[i * 4 + s] = b; mesh.weights4[i * 4 + s] = weights[n * bones + b] / all; });
+  }
+  // the triangles that tie an arm to what it touches: they are let go when the arm moves away
+  mesh.ties = [];
+  for (let c = 0; c < corners; c += 3) if (!joins(corner(c), corner(c + 1)) || !joins(corner(c + 1), corner(c + 2)) || !joins(corner(c), corner(c + 2))) mesh.ties.push(c);
+  // how much of each point is skirt (for the cloth to lie down with the person)
+  mesh.skirt = skirt ? Uint8Array.from({length: count}, (_, i) => (!isArm[same[i]] && position.getY(i) < hipY ? 1 : 0)) : null;
+  return skirt;
 }
 
 // The character on the figure, in its pose: its meshes added to the figure's body, the mannequin hidden.
@@ -369,7 +491,7 @@ export function dressCharacterHuman(figure, model, human, {src, height, body, ag
       const start = figure.joints[from].getWorldPosition(new THREE.Vector3());
       const end = typeof to === 'string' ? figure.joints[to].getWorldPosition(new THREE.Vector3())
         : new THREE.Vector3(...to).multiplyScalar(height / 1.75).applyMatrix4(figure.joints[from].matrixWorld);
-      return {part: partOf(joint), a: start.applyMatrix4(bodyInverse), b: end.applyMatrix4(bodyInverse), radius: (RADIUS[joint] || 0.05) * height / 1.75};
+      return {joint, part: partOf(joint), a: start.applyMatrix4(bodyInverse), b: end.applyMatrix4(bodyInverse), radius: (RADIUS[joint] || 0.05) * height / 1.75};
     });
     // the body's points, by part (each by its strongest bone), in a grid of 4 cm cells to find the nearest quickly
     const cellSize = 0.04, grids = {};
@@ -404,6 +526,7 @@ export function dressCharacterHuman(figure, model, human, {src, height, body, ag
       const position = mesh.geometry.attributes.position;
       mesh.rest = Float32Array.from(position.array);
       mesh.nearest = new Uint32Array(position.count);
+      mesh.strongest = new Uint8Array(position.count);
       for (let i = 0; i < position.count; i++) {
         point.fromBufferAttribute(position, i);
         let part = 'trunk', bestDistance = Infinity;
@@ -411,8 +534,12 @@ export function dressCharacterHuman(figure, model, human, {src, height, body, ag
           const d = Math.max(0, distanceToSegment(point, segment.a, segment.b) - segment.radius);
           if (d < bestDistance) { bestDistance = d; part = segment.part; }
         }
-        mesh.nearest[i] = nearest(grids[part] || grids.trunk, point.x, point.y, point.z);
+        const j = mesh.nearest[i] = nearest(grids[part] || grids.trunk, point.x, point.y, point.z);
+        let strongest = 0;
+        for (let k = 1; k < 4; k++) if (human.weights[j * 4 + k] > human.weights[j * 4 + strongest]) strongest = k;
+        mesh.strongest[i] = human.bones[j * 4 + strongest];
       }
+      clothWeights(mesh, human, segments, partOf, height);
     }
     humanBindings.set(key, {meshes, bind});
   }
@@ -426,21 +553,43 @@ export function dressCharacterHuman(figure, model, human, {src, height, body, ag
   });
   figure.body.traverse((child) => { if (child.isMesh) child.visible = false; });
   const v = new THREE.Vector3(), part = new THREE.Vector3(), sum = new THREE.Vector3();
+  // v325: lying down, a wide skirt falls on the legs and the floor instead of standing up like a bell
+  const foot = (side) => now.place[`${side}_ankle`].clone().add(now.offset), top = now.place.l_hip.clone().add(now.place.r_hip).multiplyScalar(0.5).add(now.offset), end = foot('l').add(foot('r')).multiplyScalar(0.5);
+  const along = end.clone().sub(top), lying = Math.abs(along.y) < along.length() * 0.45;
+  const fall = (p) => {
+    const t = Math.max(0, Math.min(1.15, ((p.x - top.x) * along.x + (p.z - top.z) * along.z) / Math.max(1e-6, along.x ** 2 + along.z ** 2)));
+    const middle = top.y + along.y * t, over = p.y - middle, thick = 0.13 - 0.05 * t;
+    if (over > thick) p.y = middle + thick + (over - thick) * 0.12;
+    else if (over < -0.09) p.y = middle - 0.09 + (over + 0.09) * 0.05;
+  };
   for (const mesh of meshes) {
     const geometry = mesh.geometry.clone();
     const position = geometry.attributes.position;
     for (let i = 0; i < position.count; i++) {
       v.set(mesh.rest[i * 3], mesh.rest[i * 3 + 1], mesh.rest[i * 3 + 2]);
-      const j = mesh.nearest[i];
       sum.set(0, 0, 0);
       for (let k = 0; k < 4; k++) {
-        const w = human.weights[j * 4 + k];
+        const w = mesh.weights4[i * 4 + k];
         if (!w) continue;
-        const move = moves[human.bones[j * 4 + k]];
+        const move = moves[mesh.bones4[i * 4 + k]];
         part.copy(v).sub(move.from).applyQuaternion(move.turnBy).add(move.to);
         sum.addScaledVector(part, w);
       }
+      if (lying && mesh.skirt?.[i]) fall(sum);
       position.setXYZ(i, sum.x, sum.y, sum.z);
+    }
+    if (mesh.ties.length) {  // v325: stretched ones only
+      const index = geometry.index, at = (k) => (index ? index.getX(k) : k), a = new THREE.Vector3(), b = new THREE.Vector3(), gone = new Set();
+      const rest = (i, j) => Math.hypot(mesh.rest[i * 3] - mesh.rest[j * 3], mesh.rest[i * 3 + 1] - mesh.rest[j * 3 + 1], mesh.rest[i * 3 + 2] - mesh.rest[j * 3 + 2]);
+      for (const c of mesh.ties) for (const [i, j] of [[at(c), at(c + 1)], [at(c + 1), at(c + 2)], [at(c), at(c + 2)]]) {
+        const long = a.fromBufferAttribute(position, i).distanceTo(b.fromBufferAttribute(position, j));
+        if (long > 0.03 && long > 2.5 * rest(i, j)) { gone.add(c); break; }
+      }
+      if (gone.size) {
+        const total = index ? index.count : position.count, kept = [];
+        for (let c = 0; c < total; c += 3) if (!gone.has(c)) kept.push(at(c), at(c + 1), at(c + 2));
+        geometry.setIndex(kept);
+      }
     }
     position.needsUpdate = true;
     geometry.computeVertexNormals();

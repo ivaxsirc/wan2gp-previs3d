@@ -1,5 +1,10 @@
 # Previs 3D: versions / versions
 
+## v325
+- **Els personatges 3D ja no s'esquincen.** Si la figura estava girada quan se li posava el personatge, la malla quedava lligada a l'esquelet amb un quart de volta de diferència, i en moure-la es trencava.
+- **Vestits llargs.** La faldilla va amb els malucs i les cames com una sola tela, no se l'enduen les mans que hi reposaven, i en estirar la persona cau a terra. Una cua llarga ja no descentra el cos.
+- No cal tornar a fer el personatge: s'arregla sol en obrir el plató.
+
 ## v324
 - **El personatge 3D ja no perd la postura.** Si la figura estava estirada, asseguda o posada a mà, s'hi queda.
 - **Cares de prop.** Quan una cara es veu de lluny, surt amb pocs detalls. Ara es pinta gran, a partir de la fitxa del personatge, i es torna a posar al seu lloc. Es fa sol en acabar un fotograma amb «Estil», i també hi ha el botó **Cares de prop** en qualsevol versió. Cal que el fotograma sigui capturat amb aquesta versió.

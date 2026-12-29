@@ -297,6 +297,9 @@ press **Invent someone**, then **Draw the character**, and they will be the same
 Faces seen from afar are redone by themselves: each one is painted large from its character and put back. You can also ask for it later,
 with **Faces from close up**, while you look at a version.
 
+If you already have your characters made with AI, press **I have their sheet…** in the **Style** window and give one wide picture with the three
+views side by side: front, three-quarters and profile. With several people, the place is made first and then each person alone.
+
 ### People who are not standing
 
 For people sitting, lying, swimming or posed by hand, the realistic picture uses **PoseStudio** or **P-H3**, which follow the

@@ -1,5 +1,11 @@
 # Previs 3D: versions / versions
 
+## v328
+- **Cada persona per separat.** A **Estil**, amb dues persones o més, el model barrejava cares, roba i llocs, o hi afegia algú. Ara primer fa el lloc i després pinta cada persona sola, amb la seva cara i la seva roba, just on és la seva figura.
+- **Ja tinc la fitxa…** Pots posar la imatge de tres vistes (cara, tres quarts i perfil) dels teus personatges, també a **Com una pel·lícula**, si són creats amb IA.
+- A la foto de la roba, la cara de qui la porta es tapa abans d'enviar-la al model.
+- Si parteixes d'una versió que ja és d'aquell estil, només es tornen a fer les persones.
+
 ## v327
 - **Foto de la cara.** A **Qui és**, al costat de la foto real i de la foto de la roba, ara també pots triar la cara sola, ben gran. D'aquí surten el personatge dibuixat, els estils dibuixats i «Mira-ho a la foto».
 - La **foto de la roba** també es fa servir a **Estil**, quan parteixes del fang.

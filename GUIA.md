@@ -301,6 +301,9 @@ i prem **Inventa algú**, després **Dibuixa el personatge**, i seran les mateix
 Les cares de lluny es repassen soles: cada una es pinta gran a partir del seu personatge i es torna a posar al lloc. També ho pots demanar
 després, amb **Cares de prop**, mirant una versió.
 
+Si ja tens els personatges fets amb IA, a la finestra d'**Estil** prem **Ja tinc la fitxa…** i posa-hi una imatge ampla amb les tres vistes de
+costat: de cara, de tres quarts i de perfil. Amb diverses persones, el programa fa primer el lloc i després cada persona sola.
+
 ### Persones que no estan dretes
 
 Per a persones assegudes, estirades, nedant o amb una postura feta a mà, la imatge realista fa servir **PoseStudio** o **P-H3**,

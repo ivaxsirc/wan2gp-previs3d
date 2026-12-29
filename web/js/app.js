@@ -11,7 +11,7 @@ import {ASPECTS as LOOK_ASPECTS, rolePhrases, roleLines, sharedAspects, textureL
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '327';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '328';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -7302,17 +7302,31 @@ function drawDialog(frame, version = (frame.realistic || []).length - 1) {
         if (!input.files?.[0]) return;
         try { changeObject(item, {face_photo: (await api.uploadPlate(state.scene.id, input.files[0])).src, photo_before: ''}); showCharacters(); } catch (error) { fail(error); }
       }});
+      const ready = h('input', {type: 'file', accept: 'image/*', hidden: true, onchange: async () => {  // v328
+        const file = ready.files?.[0];
+        if (!file) return;
+        try {
+          const size = await createImageBitmap(file);
+          if (size.width < size.height * 1.2) { toast(t('The sheet is one wide picture with the three views side by side: front, three-quarters and profile.'), 'error'); return; }
+          changeObject(item, {sheets: {...(item.sheets || {}), [style]: (await api.uploadPlate(state.scene.id, file)).src}});
+          showCharacters();
+        } catch (error) { fail(error); }
+      }});
       return h('div', {class: 'draw-character'},
         sheet ? h('img', {class: 'sheet', src: api.fileUrl(state.scene.id, sheet), alt: item.name, title: t('Open it large'), onclick: () => window.open(api.fileUrl(state.scene.id, sheet), '_blank')})
           : portrait ? h('img', {src: api.fileUrl(state.scene.id, portrait), alt: item.name}) : h('div', {class: 'nobody'}, '?'),
-        h('b', {}, item.name), input,
+        h('b', {}, item.name), input, ready,
         textInput(item.description || '', (value) => changeObject(item, {description: value}), {placeholder: t('How they are: age, hair, face…')}),
-        style === 'film' && (item.face_photo || item.photo) && !invented(item) ? h('span', {class: 'note'}, t('In film, someone invented is used, not the real photo.')) : null,
+        style === 'film' && !sheet && (item.face_photo || item.photo) && !invented(item) ? h('span', {class: 'note'}, t('In film: someone invented, or your AI character’s sheet. Not real photos.')) : null,
         h('div', {class: 'actions'}, h('button', {type: 'button', class: 'plain small', onclick: () => input.click()}, portrait ? t('Another face…') : t('Photo of the face…')),
           h('button', {type: 'button', class: portrait ? 'plain small' : 'primary small', disabled: working, title: t('A person who does not exist, from those words'), onclick: async () => {
             if (item.photo && !invented(item) && !window.confirm(t('The photo of {name} will be changed for the invented person. Go on?', {name: item.name}))) return;
             try { await save(); state.jobs.push(await api.inventPerson(state.scene.id, item.id, item.description || '')); renderJobs(); pollJobs(); showCharacters(); } catch (error) { fail(error); }
           }}, invented(item) ? t('Invent someone else') : t('Invent someone')),
+          style === 'film' && item.body === 'child' ? null : h('button', {type: 'button', class: 'plain small', title: t('A picture of one character seen from the front, three-quarters and in profile, made by you with AI'), onclick: () => {
+            if (style === 'film' && !window.confirm(t('In film, only for characters created with AI, like the cast of your series: never the face of a real person (an actor, somebody you know). Is it a character created with AI?'))) return;
+            ready.click();
+          }}, sheet ? t('Another sheet…') : t('I have their sheet…')),
           portrait ? h('button', {type: 'button', class: sheet ? 'plain small' : 'primary small', disabled: working, onclick: async () => {
             try { await save(); state.jobs.push(await api.characterSheet(state.scene.id, item.id, style, model.value, '')); renderJobs(); pollJobs(); showCharacters(); } catch (error) { fail(error); }
           }}, working ? t('Drawing…') : sheet ? t('Draw it again') : t('Draw the character')) : null,

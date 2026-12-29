@@ -2337,11 +2337,17 @@ export class Stage {
   figureMask(camera) {
     const figures = [...this.objects.values()].filter((entry) => entry.data.type === 'figure' && entry.figure);
     if (!figures.length) return null;
-    const white = new THREE.MeshBasicMaterial({color: 0xffffff});
+    // v328: each person in their own white (255, 247, 239…): the same mask for everything that asks «is there a person?», and it also says who
+    this.figureShades = new Map();
     const black = new THREE.MeshBasicMaterial({color: 0x000000});
     const swapped = [];
-    const figureNodes = new Set();
-    for (const entry of figures) entry.node.traverse((node) => figureNodes.add(node));
+    const figureNodes = new Map(), whites = new Set();
+    figures.forEach((entry, index) => {
+      const shade = 255 - 8 * (index % 14), material = new THREE.MeshBasicMaterial({color: new THREE.Color().setRGB(shade / 255, shade / 255, shade / 255, THREE.SRGBColorSpace), toneMapped: false, side: THREE.DoubleSide});
+      this.figureShades.set(entry.data.id, shade);
+      whites.add(material);
+      entry.node.traverse((node) => figureNodes.set(node, material));
+    });
     this.content.traverse((node) => {
       if (!node.material || !node.visible) return;
       if (node.isPoints) {
@@ -2349,7 +2355,7 @@ export class Stage {
         node.material = new THREE.PointsMaterial({color: 0x000000, size: node.material.size, sizeAttenuation: node.material.sizeAttenuation});
       } else if (node.isMesh) {
         swapped.push([node, node.material]);
-        node.material = figureNodes.has(node) ? white : black;
+        node.material = figureNodes.get(node) || black;
       } else if (node.isLine || node.isSprite) {
         swapped.push([node, node.material]);
         node.visible = false;
@@ -2371,13 +2377,13 @@ export class Stage {
       if (any) url = canvas.toDataURL('image/png');
     } finally {
       for (const [node, material] of swapped) {
-        if (node.material !== white && node.material !== black && node.material !== material) node.material.dispose?.();
+        if (node.material !== black && node.material !== material && !whites.has(node.material)) node.material.dispose?.();
         node.material = material;
         if (node.isLine || node.isSprite) node.visible = true;
       }
       this.scene.background = background;
       this.ground.visible = groundVisible;
-      white.dispose();
+      for (const one of whites) one.dispose();
       black.dispose();
     }
     return url;
@@ -2550,7 +2556,7 @@ export class Stage {
       const spine = at('hips').sub(at('neck')).normalize();  // from the neck down the body
       const arms = Math.round((along('l_shoulder', 'l_elbow').angleTo(spine) + along('r_shoulder', 'r_elbow').angleTo(spine)) / 2 / DEG);
       figures.push({id: entry.data.id, name: entry.data.name, body: entry.data.body || 'man', cast: entry.data.cast || '', description: entry.data.description || '',
-        x: round((body.x + 1) / 2, 3), visible, distance: round(distance, 2), head: headAt, face: look.dot(toLens) > -0.3, gaze, legs, arms, facing: facing.dot(toCamera) > 0.5 ? 'towards the camera' : facing.dot(toCamera) < -0.5 ? 'away from the camera' : 'in profile'});
+        x: round((body.x + 1) / 2, 3), visible, distance: round(distance, 2), head: headAt, face: look.dot(toLens) > -0.3, shade: this.figureShades?.get(entry.data.id) || 0, gaze, legs, arms, facing: facing.dot(toCamera) > 0.5 ? 'towards the camera' : facing.dot(toCamera) < -0.5 ? 'away from the camera' : 'in profile'});
     }
     return figures;
   }

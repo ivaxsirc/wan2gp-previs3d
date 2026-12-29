@@ -5165,6 +5165,31 @@ DRAW_STYLES = {
 INVENTED = "plates/invented_"
 
 
+POSE_WORDS = {"stand": "standing", "walk": "walking", "run": "running", "guard": "in a fighting guard", "punch": "throwing a punch", "kick": "kicking", "sit": "sitting", "crouch": "crouching",
+              "kneel": "kneeling", "jump": "in the air, jumping", "lying": "lying on their back", "swim": "lying on their front, face down, the head raised", "point": "pointing", "wave": "waving",
+              "arms_crossed": "with the arms crossed", "hands_up": "with the hands up", "fall": "falling"}
+
+
+def without_faces(picture: Path, folder: Path, find: Any) -> Path:
+    """v328: a photo of clothes with the faces in it painted over: the model took the person of the photo along with the clothes. find: a picture
+    (RGB) to its faces' boxes (LivePortrait's detector)."""
+    from PIL import Image, ImageDraw, ImageOps
+    with Image.open(picture) as opened:
+        image = ImageOps.exif_transpose(opened).convert("RGB")
+    image.thumbnail((2048, 2048))
+    boxes = find(np.asarray(image))
+    if not boxes:
+        return picture
+    pen = ImageDraw.Draw(image)
+    for x0, y0, x1, y1 in boxes:
+        w, h = x1 - x0, y1 - y0
+        pen.ellipse((x0 - w * 0.3, y0 - h * 0.35, x1 + w * 0.3, y1 + h * 0.08), fill=(190, 190, 190))
+    target = folder / "frames" / f"clothes_{uuid.uuid4().hex[:6]}.png"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    image.save(target)
+    return target
+
+
 def face_picture(figure: dict[str, Any]) -> str:
     """v327: the picture that says who a figure is: the photo of the face alone when there is one, else the person's photo."""
     return str(figure.get("face_photo") or figure.get("photo") or "")
@@ -15175,6 +15200,105 @@ class PrevisService:
 
         return self._start("realistic", scene_id, f"Faces: {frame.get('label') or frame.get('camera_name') or 'frame'}", work)
 
+    def _each_person(self, job: Job, scene_id: str, frame: dict[str, Any], picture: Path, style: str, model: str, cast: list[dict[str, Any]], low: float, high: float) -> Path:
+        """v328 (the user's film frame: a woman too many, the man in her place, one left in clay): given several people's pictures at once, the model
+        mixes them. So the place is made first, with words only, and then each person alone: their part of the picture, large, with their own
+        character and clothes, put back only where their figure is. cast: {id, kind, line, sheet, photo, clothes, distance}."""
+        from PIL import Image, ImageFilter
+        import cv2
+        film, folder = style == "film", self.store.folder(scene_id)
+        named = lambda number: f"<Picture {number}>" if model == "h3" else f"<image{number}>"  # noqa: E731
+        with Image.open(picture) as opened:
+            whole = opened.convert("RGB")
+        width, height = whole.size
+        # which person each point of the frame shows: their own white in the people's mask
+        with Image.open(self.store.resolve(scene_id, frame["mask"])) as opened:
+            tones = np.asarray(opened.convert("L").resize((width, height), Image.NEAREST)).astype(np.int16)
+        index_of = {entry["id"]: index for index, entry in enumerate(frame["figures"]) if entry.get("shade")}
+        labels = np.full(tones.shape, -1, np.int16)
+        for entry in frame["figures"]:
+            if entry.get("shade"):
+                labels[np.abs(tones - int(entry["shade"])) <= 3] = index_of[entry["id"]]
+        order = sorted((one for one in cast if one["id"] in index_of), key=lambda one: -one["distance"])  # the nearest one last
+        for number, one in enumerate(order):
+            area = labels == index_of[one["id"]]
+            if area.sum() < 0.0006 * width * height:
+                continue
+            ys, xs = np.nonzero(area)
+            x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+            w, h = x1 - x0 + 1, y1 - y0 + 1
+            aspect = "16:9" if w > h * 1.35 else "9:16" if h > w * 1.35 else "1:1"
+            ratio = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0}[aspect]
+            bh = min(height, max(h * 1.3, w * 1.3 / ratio, 160))
+            bw = min(width, bh * ratio)
+            bh = min(height, bw / ratio)
+            left, top = round(min(max(0, (x0 + x1) / 2 - bw / 2), width - bw)), round(min(max(0, (y0 + y1) / 2 - bh / 2), height - bh))
+            box = (left, top, left + round(bw), top + round(bh))
+            piece = whole.crop(box)
+            large = tuple(int(v) for v in QWEN_SIZES[aspect].split("x"))
+            cut = folder / "frames" / f"person_{uuid.uuid4().hex[:6]}.png"
+            piece.resize(large, Image.LANCZOS).save(cut)
+            job.update(text=f"{one['name']}, alone ({number + 1} of {len(order)})")
+            refs, lines = [str(cut)], [f"{named(1)} is a part of a picture. Repaint only one person in it, the {one['kind']} in the middle, who is {one['pose']}. {one['line']}"]
+            temporary = [cut]
+            if one.get("sheet") or one.get("photo"):
+                refs.append(str(rgb_copy(folder / (one.get("sheet") or one["photo"]))))
+                lines.append(f"They are the person of {named(2)}{', a character sheet of one single person seen from three sides' if one.get('sheet') else ''}: exactly that face, those features and that hairstyle, at the angle {named(1)} shows them from.")
+            dressed = folder / one["clothes"] if one.get("clothes") else None
+            if dressed is not None and self.liveportrait_ready():
+                try:
+                    with self._gpu:
+                        dressed = without_faces(dressed, folder, lambda rgb: [face.box for face in self._face_editor().faces(rgb)])
+                except Exception as error:  # noqa: BLE001 - without its detector
+                    print(f"[Previs 3D] The face in the photo of the clothes could not be found: {error}")
+                    dressed = None if film else dressed
+            elif film:
+                dressed = None  # the film style never takes a face from a photo: without the detector, the clothes are told in words only
+                if one.get("clothes"):
+                    print("[Previs 3D] Like a film: the photo of the clothes needs LivePortrait (Models → Faces with sliders), to leave out the face in it")
+            if dressed is not None:
+                if dressed.parent.name == "frames":
+                    temporary.append(dressed)
+                refs.append(str(rgb_copy(dressed)))
+                lines.append(f"They wear the clothes of {named(len(refs))}: only the clothes, not the person, the pose or the background of that picture.")
+            lines.append(f"They stay exactly where they are in {named(1)}, with the same size, the same pose of the body, arms, hands and legs, looking the same way, whole and natural, with real hands. Only what is seen of them there is seen: what the water or a thing "
+                         f"hides stays hidden. Everything else in {named(1)} stays as it is, anyone else included: nobody is added. "
+                         f"{'A frame of a live-action film: real skin, hair and cloth, wet if they are in water, in the light of the picture. No drawing, no 3D render.' if film else f'The same drawing style as the picture: {DRAW_STYLES[style][0]}.'} No text.")
+            settings = edit_settings(self.config(), model, aspect, " ".join(lines), refs, lora_scale=0.0)
+            if model != "h3":
+                settings.update({"activated_loras": [], "loras_multipliers": ""})
+            step = (high - low) / max(1, len(order))
+            try:
+                made = next((path for path in self._generate(job, settings, low + step * number, low + step * (number + 1)) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+            except RuntimeError as error:
+                if job.cancelled:
+                    raise
+                print(f"[Previs 3D] {one['name']} could not be painted alone: {error}")
+                continue
+            finally:
+                for path in temporary:
+                    path.unlink(missing_ok=True)
+            if made is None:
+                continue
+            size = piece.size
+            with Image.open(made) as opened:
+                fresh = np.asarray(opened.convert("RGB").resize(size, Image.LANCZOS)).astype(np.float32)
+            old = np.asarray(piece).astype(np.float32)
+            reach = max(5, round(max(w, h) * 0.05))  # hair and cloth go a little beyond the figure
+            here = area[box[1]:box[3], box[0]:box[2]].astype(np.uint8)
+            grown = cv2.dilate(here, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach * 2 + 1, reach * 2 + 1)))
+            for other in cast:  # never over somebody else
+                if other["id"] != one["id"] and other["id"] in index_of:
+                    grown[(labels[box[1]:box[3], box[0]:box[2]] == index_of[other["id"]]) & (here == 0)] = 0
+            soft = np.asarray(Image.fromarray(grown * 255).filter(ImageFilter.GaussianBlur(max(1.5, reach * 0.35)))).astype(np.float32)[..., None] / 255
+            ring = (grown == 0) & (cv2.dilate(grown, np.ones((9, 9), np.uint8)) > 0)
+            if ring.any():
+                fresh += np.clip(old[ring].mean(axis=0) - fresh[ring].mean(axis=0), -16, 16)
+            whole.paste(Image.fromarray(np.clip(fresh * soft + old * (1 - soft), 0, 255).astype(np.uint8)), box[:2])
+        target = folder / "frames" / f"people_{uuid.uuid4().hex[:6]}.png"
+        whole.save(target)
+        return target
+
     def draw(self, scene_id: str, frame_id: str, options: dict[str, Any]) -> dict[str, Any]:
         """v316: a frame drawn in another style (DRAW_STYLES), as a new version of it. options: style, version (-1: straight from the clay),
         model, text (more about the look), like (a drawn picture of the set: the same hand, and the same characters)."""
@@ -15208,9 +15332,12 @@ class PrevisService:
         folder = self.store.folder(scene_id)
         sheets = {key: item["sheets"][style] for key, item in now.items() if (item.get("sheets") or {}).get(style) and (folder / item["sheets"][style]).is_file()}
         place = str(self.store.get(scene_id).get("prompt") or "").strip().rstrip(".")
+        apart = bool(frame.get("mask")) and bool(shown) and len(shown) <= 6 and all(entry.get("shade") for entry in shown)  # v328: one person at a time
+        ready = not clay and (frame.get("drawn") or {}).get(versions[version]) == style  # that version is in this style already: only its people
 
         def work(job: Job) -> dict[str, Any]:
             named = lambda number: f"<Picture {number}>" if model == "h3" else f"<image{number}>"  # noqa: E731
+            cast: list[dict[str, Any]] = []
             most = 3 if model == EDIT_2511 else 8
             job.update(text="Drawing the frame", progress=0.02)
             refs, lines = [str(rgb_copy(picture))], [f"{'Turn' if film else 'Redraw'} {named(1)} {'into' if film else 'as'} {DRAW_STYLES[style][0]}."]
@@ -15237,6 +15364,16 @@ class PrevisService:
                     sex = {"woman": "female", "man": "male, with a man's face and build"}.get(kind, "")
                     hair = {"short": "short hair", "long": "long hair", "bun": "hair in a bun", "ponytail": "hair in a ponytail"}.get(str((item.get("outfit") or {}).get("hair") or "") if item.get("human") else "", "")
                     sheet = sheets.get(entry["id"])
+                    if apart:
+                        doing = POSE_WORDS.get(str(objects[entry["id"]].get("pose") or "stand"), "standing")
+                        about = f"This is a {kind}{' (' + ', '.join(filter(None, [sex, hair if not sheet and entry['id'] not in photos else ''])) + ')' if sex else ''}{': ' + said if said else ''}."
+                        worn = str(item.get("clothes_photo") or "")
+                        worn = worn if worn and (folder / worn).is_file() else ""
+                        if clay or sheet or worn:
+                            cast.append({"id": entry["id"], "name": item.get("name") or kind, "kind": kind, "pose": doing, "line": about, "sheet": sheet, "photo": photos.get(entry["id"]), "clothes": worn, "distance": float(entry.get("distance") or 0)})
+                        if clay:
+                            lines.append(f"The {kind}{where(index)}, about {round(float(entry.get('x', 0.5)) * 100)}% across the picture, is {doing}{'; ' + ', '.join(filter(None, [sex, hair])) if sex or hair else ''}{': ' + said if said else ''}.")
+                        continue
                     if not clay and not sheet:
                         continue
                     traits = ", ".join(filter(None, [sex, hair if not sheet and entry["id"] not in photos else ""]))
@@ -15256,17 +15393,24 @@ class PrevisService:
                         line += f" Their likeness (face, hair{'' if words[1] else ', clothes'}) is the person of {named(len(refs))}{'' if film else ', drawn in this style'}; not that picture's pose or background."
                     if said or traits or worn or entry["id"] in photos:
                         lines.append(line)
+                if apart and clay:
+                    lines.append(f"There {'is exactly one person' if len(shown) == 1 else f'are exactly {len(shown)} people'} in the picture and nobody else; every one of them is a living person, none is left as a mannequin.")
             more = self._english(job, re.sub(r"\s+", " ", str(options.get("text") or "")).strip()[:600]).rstrip(". ")
             if more:
                 lines.append(f"{more}.")
             lines.append("One coherent photograph, no drawing, no 3D render, no text, no watermark." if film else "One coherent drawing, no photograph, no text, no watermark.")
             text = " ".join(lines)
-            settings = edit_settings(self.config(), model, frame.get("aspect") or "16:9", text, refs, lora_scale=0.0)  # the realism LoRA would undo the drawing
-            if model != "h3":
-                settings.update({"activated_loras": [], "loras_multipliers": ""})
-            made = next((path for path in self._generate(job, settings, 0.05, 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
-            if made is None:
-                raise RuntimeError("The image model made no picture.")
+            if ready and cast:
+                made = rgb_copy(picture)
+            else:
+                settings = edit_settings(self.config(), model, frame.get("aspect") or "16:9", text, refs, lora_scale=0.0)  # the realism LoRA would undo the drawing
+                if model != "h3":
+                    settings.update({"activated_loras": [], "loras_multipliers": ""})
+                made = next((path for path in self._generate(job, settings, 0.05, 0.4 if cast else 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+                if made is None:
+                    raise RuntimeError("The image model made no picture.")
+            if cast:
+                made = self._each_person(job, scene_id, frame, made, style, model, cast, 0.05 if ready else 0.4, 0.9)
             updated = self.store.add_realistic(scene_id, frame_id, made, f"Drawn ({style}, from {'the clay' if clay else f'version {version + 1}'}, {model})\n{text}")
             path = updated["realistic"][-1]
             updated = self.store.update_frame(scene_id, frame_id, drawn={**(updated.get("drawn") or {}), path: style})

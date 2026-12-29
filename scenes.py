@@ -574,7 +574,13 @@ class SceneStore:
 
     def frames(self, scene_id: str) -> list[dict[str, Any]]:
         path = self.folder(scene_id) / "frames" / "frames.json"
-        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+        frames = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+        for frame in frames:  # v329: frames captured before: somebody whose head is in the picture is in it, even with the hips out
+            for figure in frame.get("figures") or []:
+                head = figure.get("head")
+                if not figure.get("visible", True) and isinstance(head, list) and len(head) == 3 and 0 <= head[0] <= 1 and 0 <= head[1] <= 1:
+                    figure["visible"], figure["x"] = True, round(head[0], 3)
+        return frames
 
     def _write_frames(self, scene_id: str, frames: list[dict[str, Any]]) -> None:
         path = self.folder(scene_id) / "frames" / "frames.json"

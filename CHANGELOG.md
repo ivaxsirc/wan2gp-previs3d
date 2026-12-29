@@ -1,5 +1,8 @@
 # Previs 3D: versions / versions
 
+## v329
+- **Ja pots triar tothom.** Una persona amb els malucs fora del fotograma (dins l'aigua, o en un pla curt) no sortia a la llista, ni a «Realista» ni a «Estil». Ara compta si se li veu el cap, el pit o els malucs. Els fotogrames capturats amb la v324 o posterior s'arreglen sols.
+
 ## v328
 - **Cada persona per separat.** A **Estil**, amb dues persones o més, el model barrejava cares, roba i llocs, o hi afegia algú. Ara primer fa el lloc i després pinta cada persona sola, amb la seva cara i la seva roba, just on és la seva figura.
 - **Ja tinc la fitxa…** Pots posar la imatge de tres vistes (cara, tres quarts i perfil) dels teus personatges, també a **Com una pel·lícula**, si són creats amb IA.

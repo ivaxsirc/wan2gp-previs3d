@@ -53,8 +53,8 @@ export const api = {
   upload: (id, file) => call('POST', `${BASE}/scenes/${id}/upload`, form({file})),
   uploadPlate: (id, file) => call('POST', `${BASE}/scenes/${id}/plate`, form({file})),
   scan: (id, files, model, name, size, options = {}) => call('POST', `${BASE}/scenes/${id}/scan`, form({files, model, name, size, options})),
-  capture: (id, clay, depth, mask, meta, ids = null) => call('POST', `${BASE}/scenes/${id}/frames`, form({clay: new File([clay], 'clay.png', {type: 'image/png'}), depth: new File([depth], 'depth.png', {type: 'image/png'}),
-    ...(mask ? {mask: new File([mask], 'mask.png', {type: 'image/png'})} : {}), ...(ids ? {ids: new File([ids], 'ids.png', {type: 'image/png'})} : {}), meta: JSON.stringify(meta)})),
+  capture: (id, clay, depth, mask, meta, ids = null, place = null, solos = []) => call('POST', `${BASE}/scenes/${id}/frames`, form({clay: new File([clay], 'clay.png', {type: 'image/png'}), depth: new File([depth], 'depth.png', {type: 'image/png'}),
+    ...(mask ? {mask: new File([mask], 'mask.png', {type: 'image/png'})} : {}), ...(ids ? {ids: new File([ids], 'ids.png', {type: 'image/png'})} : {}), ...(place ? {place: new File([place], 'place.png', {type: 'image/png'})} : {}), solos: solos.map((blob, index) => new File([blob], `solo${index}.png`, {type: 'image/png'})), meta: JSON.stringify(meta)})),
   removeFrame: (id, frameId) => call('DELETE', `${BASE}/scenes/${id}/frames/${frameId}`),
   // v312: moving shots
   takes: (id) => call('GET', `${BASE}/scenes/${id}/takes`),

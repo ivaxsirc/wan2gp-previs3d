@@ -632,14 +632,17 @@ def create_app(service) -> FastAPI:
 
     @app.post("/api/scenes/{scene_id}/frames")
     async def capture(scene_id: str, clay: UploadFile = File(...), depth: UploadFile | None = File(None), mask: UploadFile | None = File(None),
-                      ids: UploadFile | None = File(None), meta: str = Form("{}")):
+                      ids: UploadFile | None = File(None), place: UploadFile | None = File(None), solos: list[UploadFile] = File([]), meta: str = Form("{}")):
         paths = [_temporary(clay, (".png",))]
         try:
             depth_path = _temporary(depth, (".png",)) if depth is not None else None
             mask_path = _temporary(mask, (".png",)) if mask is not None else None
             ids_path = _temporary(ids, (".png",)) if ids is not None else None
-            paths += [path for path in (depth_path, mask_path, ids_path) if path]
-            return await run_in_threadpool(store.add_frame, scene_id, paths[0], depth_path, json.loads(meta or "{}"), mask_path, ids_path)
+            place_path = _temporary(place, (".png",)) if place is not None else None
+            paths += [path for path in (depth_path, mask_path, ids_path, place_path) if path]
+            alone = [_temporary(solo, (".png",)) for solo in solos[:6]]
+            paths += alone
+            return await run_in_threadpool(store.add_frame, scene_id, paths[0], depth_path, json.loads(meta or "{}"), mask_path, ids_path, place_path, alone)
         finally:
             for path in paths:
                 path.unlink(missing_ok=True)

@@ -2119,7 +2119,7 @@ export class Stage {
     renderer.setSize(width, height, false);
     renderer.setViewport(0, 0, width, height);
     renderer.setScissorTest(false);
-    let clay, depth, mask = null, ids = null;
+    let clay, depth, mask = null, ids = null, place = null, solos = [];
     let showSplats = () => {};
     try {
       if (this.spark) {
@@ -2131,6 +2131,12 @@ export class Stage {
       const restorePlate = this.applyPlateBackground(entry);
       renderer.render(this.scene, camera);
       clay = renderer.domElement.toDataURL('image/png');
+      // v330: the same view with nobody in it: the styles make the place first, and then each person alone
+      const persons = [...this.objects.values()].filter((one) => one.data.type === 'figure' && one.node.visible);
+      if (persons.length) {
+        for (const one of persons) one.node.visible = false;
+        try { renderer.render(this.scene, camera); place = renderer.domElement.toDataURL('image/png'); } finally { for (const one of persons) one.node.visible = true; }
+      }
       restorePlate();
       showSplats = this.hideSplats();
       const [near, far] = this.depthRange(camera);
@@ -2147,6 +2153,7 @@ export class Stage {
       depth = [...this.objects.values()].some((entry) => entry.data.type === 'scan') ? fillHoles(renderer.domElement, width, height) : renderer.domElement.toDataURL('image/png');
       this.scene.overrideMaterial = null;
       mask = this.figureMask(camera);
+      solos = this.figuresAlone(camera, width, height);
       ids = this.objectIds(camera);
       this.scene.background = background;
       this.ground.visible = groundVisible;
@@ -2163,7 +2170,8 @@ export class Stage {
       this.renderer.domElement.style.height = '';
       this.resize();
     }
-    return {clay: await (await fetch(clay)).blob(), depth: await (await fetch(depth)).blob(), mask: mask ? await (await fetch(mask)).blob() : null,
+    return {clay: await (await fetch(clay)).blob(), depth: await (await fetch(depth)).blob(), mask: mask ? await (await fetch(mask)).blob() : null, place: place ? await (await fetch(place)).blob() : null,
+      solos: await Promise.all(solos.map(async ({id, url}) => ({id, blob: await (await fetch(url)).blob()}))),
       ids: ids ? await (await fetch(ids.url)).blob() : null, idsLegend: ids ? ids.legend : [], figures: this.figuresInFrame(camera)};
   }
 
@@ -2334,6 +2342,49 @@ export class Stage {
 
   // Where the figures are in the frame, as the camera sees them: white on black, hidden where something stands in front of them (the bed,
   // a table). The realistic pass for people repaints only there, so the room around them cannot change. Null without figures in view.
+  // v330: each person alone and whole (what other people or things hide of them too), on nothing: PNGs with transparency. The styles make
+  // each person from it, so that one never takes the clothes, the face or the hands of another. Layers are used to leave the rest out, as they
+  // are not inherited (the lights stay).
+  figuresAlone(camera, width, height) {
+    const figures = [...this.objects.values()].filter((entry) => entry.data.type === 'figure' && entry.figure && entry.node.visible).slice(0, 6);
+    if (!figures.length) return [];
+    const renderer = this.renderer, background = this.scene.background, ground = this.ground.visible, moved = [], out = [];
+    const drawn = (node) => node.isMesh || node.isPoints || node.isLine || node.isSprite;
+    const canvas = () => Object.assign(document.createElement('canvas'), {width, height}).getContext('2d', {willReadFrequently: true});
+    const white = new THREE.MeshBasicMaterial({color: 0xffffff, toneMapped: false, side: THREE.DoubleSide});
+    this.ground.visible = false;
+    try {
+      this.scene.traverse((node) => { if (drawn(node)) { moved.push([node, node.layers.mask]); node.layers.mask = 0; } });
+      const before = new Map(moved);
+      for (const entry of figures) {
+        const own = [];
+        entry.node.traverse((node) => { if (before.has(node)) { node.layers.mask = before.get(node); own.push(node); } });
+        this.scene.background = new THREE.Color(0xe8e8e8);
+        renderer.render(this.scene, camera);
+        const colour = canvas();
+        colour.drawImage(renderer.domElement, 0, 0, width, height);
+        const materials = own.filter((node) => node.isMesh).map((node) => [node, node.material]);
+        for (const [node] of materials) node.material = white;
+        this.scene.background = new THREE.Color(0x000000);
+        renderer.render(this.scene, camera);
+        for (const [node, material] of materials) node.material = material;
+        const shape = canvas();
+        shape.drawImage(renderer.domElement, 0, 0, width, height);
+        const pixels = colour.getImageData(0, 0, width, height), alpha = shape.getImageData(0, 0, width, height).data;
+        for (let index = 0; index < alpha.length; index += 4) pixels.data[index + 3] = alpha[index];
+        colour.putImageData(pixels, 0, 0);
+        out.push({id: entry.data.id, url: colour.canvas.toDataURL('image/png')});
+        for (const node of own) node.layers.mask = 0;
+      }
+    } finally {
+      for (const [node, mask] of moved) node.layers.mask = mask;
+      this.scene.background = background;
+      this.ground.visible = ground;
+      white.dispose();
+    }
+    return out;
+  }
+
   figureMask(camera) {
     const figures = [...this.objects.values()].filter((entry) => entry.data.type === 'figure' && entry.figure);
     if (!figures.length) return null;
@@ -2550,7 +2601,7 @@ export class Stage {
       const at = (name) => entry.figure.joints[name].getWorldPosition(new THREE.Vector3());
       // v324: where the head is in the picture (its middle and its height, in parts of the frame's), and whether its face is seen
       const tall = 0.25 * (entry.data.height || 1.75) / 1.75;
-      const skull = entry.figure.joints.head.localToWorld(new THREE.Vector3(0, 0.1, 0)).sub(head).normalize().multiplyScalar(tall * 0.42).add(head);
+      const skull = entry.figure.joints.head.localToWorld(new THREE.Vector3(0, 0.1, 0)).sub(head).normalize().multiplyScalar(tall * 0.5).add(head);
       const middle = skull.clone().project(camera), upward = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(tall);
       const headSize = Math.abs(skull.clone().add(upward).project(camera).y - middle.y) / 2;
       const headAt = middle.z < 1 && Math.abs(middle.x) < 1.05 && Math.abs(middle.y) < 1.05 ? [round((middle.x + 1) / 2, 4), round((1 - middle.y) / 2, 4), round(headSize, 4)] : null;
@@ -2559,7 +2610,7 @@ export class Stage {
       const spine = at('hips').sub(at('neck')).normalize();  // from the neck down the body
       const arms = Math.round((along('l_shoulder', 'l_elbow').angleTo(spine) + along('r_shoulder', 'r_elbow').angleTo(spine)) / 2 / DEG);
       figures.push({id: entry.data.id, name: entry.data.name, body: entry.data.body || 'man', cast: entry.data.cast || '', description: entry.data.description || '',
-        x: round(((inside(body, 1.1) ? body : inside(chest, 1.02) ? chest : projected).x + 1) / 2, 3), visible, distance: round(distance, 2), head: headAt, face: look.dot(toLens) > -0.3, shade: this.figureShades?.get(entry.data.id) || 0, gaze, legs, arms, facing: facing.dot(toCamera) > 0.5 ? 'towards the camera' : facing.dot(toCamera) < -0.5 ? 'away from the camera' : 'in profile'});
+        x: round(((inside(body, 1.1) ? body : inside(chest, 1.02) ? chest : projected).x + 1) / 2, 3), visible, distance: round(distance, 2), head: headAt, face: look.dot(toLens) > 0.05, towards: round(look.dot(toLens), 2), side: round(look.dot(right), 2), shade: this.figureShades?.get(entry.data.id) || 0, gaze, legs, arms, facing: facing.dot(toCamera) > 0.5 ? 'towards the camera' : facing.dot(toCamera) < -0.5 ? 'away from the camera' : 'in profile'});
     }
     return figures;
   }

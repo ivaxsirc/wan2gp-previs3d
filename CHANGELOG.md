@@ -1,5 +1,11 @@
 # Previs 3D: versions / versions
 
+## v330
+- **Dues persones juntes, a Estil.** Cada persona es dibuixa ara completament sola i sencera, sense veure l'altra, i després es posa al seu lloc: ja no es poden agafar la roba, la cara ni les mans. Primer es fa el lloc buit, i al final una passada suau ho lliga tot.
+- **El cap mira cap on mira la figura.** Es diu si es veu de cara, de perfil o d'esquena, i ja no s'enganxa una cara de front en un cap girat.
+- **Cal tornar a capturar** els fotogrames d'abans (la finestra d'Estil ho avisa).
+- «Realista» no s'ha tocat.
+
 ## v329
 - **Ja pots triar tothom.** Una persona amb els malucs fora del fotograma (dins l'aigua, o en un pla curt) no sortia a la llista, ni a «Realista» ni a «Estil». Ara compta si se li veu el cap, el pit o els malucs. Els fotogrames capturats amb la v324 o posterior s'arreglen sols.
 

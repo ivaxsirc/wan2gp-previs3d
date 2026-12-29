@@ -589,7 +589,7 @@ class SceneStore:
         temporary.write_text(json.dumps(frames, indent=1), encoding="utf-8")
         _replace(temporary, path)
 
-    def add_frame(self, scene_id: str, clay: Path, depth: Path | None, meta: dict[str, Any], mask: Path | None = None, ids: Path | None = None) -> dict[str, Any]:
+    def add_frame(self, scene_id: str, clay: Path, depth: Path | None, meta: dict[str, Any], mask: Path | None = None, ids: Path | None = None, place: Path | None = None, solos: list[Path] | None = None) -> dict[str, Any]:
         with self.lock:
             scene = self.get(scene_id)
             frame_id = new_id("frame")
@@ -600,6 +600,11 @@ class SceneStore:
                      "depth": self.keep_file(scene_id, depth, "frames", f"{frame_id}_depth.png") if depth else None,
                      # where the figures are, white on black: the pass that gives people their faces repaints only there
                      "mask": self.keep_file(scene_id, _flatten(mask), "frames", f"{frame_id}_mask.png") if mask else None,
+                     # v330: the same view with nobody in it (Style makes the place from it, and then each person alone)
+                     "place": self.keep_file(scene_id, _flatten(place), "frames", f"{frame_id}_place.png") if place else None,
+                     # each person alone and whole, with transparency: {figure's id: path}
+                     "solos": {str(key): self.keep_file(scene_id, path, "frames", f"{frame_id}_solo{index}.png")
+                               for index, (key, path) in enumerate(zip(meta.get("solos") if isinstance(meta.get("solos"), list) else [], solos or []))},
                      # which object each pixel shows, one flat colour each ("ids_legend": [{"id", "color": [r, g, b]}]): the realistic pass
                      # checks and repaints each object alone
                      "ids": self.keep_file(scene_id, _flatten(ids), "frames", f"{frame_id}_ids.png") if ids else None,

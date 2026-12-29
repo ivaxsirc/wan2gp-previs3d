@@ -302,7 +302,7 @@ Les cares de lluny es repassen soles: cada una es pinta gran a partir del seu pe
 després, amb **Cares de prop**, mirant una versió.
 
 Si ja tens els personatges fets amb IA, a la finestra d'**Estil** prem **Ja tinc la fitxa…** i posa-hi una imatge ampla amb les tres vistes de
-costat: de cara, de tres quarts i de perfil. Amb diverses persones, el programa fa primer el lloc i després cada persona sola.
+costat: de cara, de tres quarts i de perfil. Amb diverses persones, el programa fa primer el lloc i després cada persona sola. Els fotogrames d'abans de la v330 s'han de tornar a capturar.
 
 ### Persones que no estan dretes
 

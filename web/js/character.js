@@ -148,7 +148,7 @@ const CHAIN = {hips: 'spine', spine: 'chest', chest: 'neck', neck: 'head', l_sho
   r_elbow: 'r_wrist', l_hip: 'l_knee', l_knee: 'l_ankle', r_hip: 'r_knee', r_knee: 'r_ankle'};
 const PARENT = {spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck', l_shoulder: 'chest', r_shoulder: 'chest', l_elbow: 'l_shoulder',
   r_elbow: 'r_shoulder', l_wrist: 'l_elbow', r_wrist: 'r_elbow', l_hip: 'hips', r_hip: 'hips', l_knee: 'l_hip', r_knee: 'r_hip', l_ankle: 'l_knee', r_ankle: 'r_knee'};
-let humanAsset = null;
+const humanAssets = new Map();  // v304: one for each body file (MakeHuman's human.json, GNM's gnm.json)
 
 function decode(text, Type) {
   const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -163,7 +163,7 @@ function halfToFloat(h) {
 }
 
 export function loadHuman(url) {
-  if (!humanAsset) humanAsset = fetch(url).then((response) => response.json()).then((raw) => {
+  if (!humanAssets.has(url)) humanAssets.set(url, fetch(url).then((response) => response.json()).then((raw) => {
     const human = {joints: raw.joints, count: raw.count, triangles: decode(raw.triangles, Uint16Array), uv: decode(raw.uv, Float32Array),
       eyesStart: raw.eyes_start || 0, tones: raw.tones ? decode(raw.tones, Uint8Array) : null,  // v233: the eyeballs
       bones: decode(raw.bones, Uint8Array), weights: decode(raw.weights, Float32Array), bodies: {}};
@@ -176,9 +176,50 @@ export function loadHuman(url) {
       human.ages[gender] = Object.fromEntries(Object.entries(body.ages || {}).map(([age, aged]) => [age,
         {delta: Float32Array.from(decode(aged.delta, Uint16Array), halfToFloat), joints: aged.joints, height: aged.height}]));
     }
+    if (raw.expressions) {  // v304: GNM's 68 OpenXR expressions, on the face's points (added before the bones move them)
+      human.expressions = {names: raw.expressions.names, points: decode(raw.expressions.points, Uint16Array),
+        deltas: Float32Array.from(decode(raw.expressions.deltas, Uint16Array), halfToFloat)};
+    }
     return human;
-  });
-  return humanAsset;
+  }));
+  return humanAssets.get(url);
+}
+
+// v304 (the user: «in close shots the facial expressions matter a lot»): the figures' expressions on GNM's face, as OpenXR weights
+const both = (name, value) => ({[`${name}_l`]: value, [`${name}_r`]: value});
+export const FACE_SHAPES = {
+  smile: {...both('lip_corner_puller', 0.8), ...both('cheek_raiser', 0.4)},
+  grin: {...both('lip_corner_puller', 1), ...both('cheek_raiser', 0.7), ...both('upper_lip_raiser', 0.4), ...both('lip_stretcher', 0.3), jaw_drop: 0.15},
+  laugh: {...both('lip_corner_puller', 1), ...both('cheek_raiser', 0.8), ...both('upper_lip_raiser', 0.3), ...both('lid_tightener', 0.4), jaw_drop: 0.5},
+  surprise: {...both('inner_brow_raiser', 1), ...both('outer_brow_raiser', 1), ...both('upper_lid_raiser', 0.7), jaw_drop: 0.5},
+  pucker: {...both('lip_pucker', 1), lip_funneler_lb: 0.4, lip_funneler_lt: 0.4, lip_funneler_rb: 0.4, lip_funneler_rt: 0.4},
+  frown: {...both('brow_lowerer', 1), ...both('lid_tightener', 0.3)},
+  sad: {...both('inner_brow_raiser', 0.8), ...both('lip_corner_depressor', 0.8), ...both('brow_lowerer', 0.2), chin_raiser_b: 0.3},
+  angry: {...both('brow_lowerer', 1), ...both('lid_tightener', 0.5), ...both('lip_pressor', 0.5), ...both('nose_wrinkler', 0.3), ...both('upper_lip_raiser', 0.2)},
+  squint: {...both('lid_tightener', 1), ...both('cheek_raiser', 0.5)},
+  raise: {...both('inner_brow_raiser', 0.9), ...both('outer_brow_raiser', 0.9)},
+  closed: both('eyes_closed', 1),
+  scrunch: {...both('nose_wrinkler', 1), ...both('upper_lip_raiser', 0.3), ...both('lid_tightener', 0.3)},
+};
+
+function addExpression(human, points, face) {
+  const data = human.expressions;
+  if (!data || !face) return points;
+  const weights = typeof face === 'string' ? FACE_SHAPES[face] : face;
+  if (!weights) return points;
+  const n = data.points.length;
+  for (const [name, weight] of Object.entries(weights)) {
+    const k = data.names.indexOf(name);
+    if (k < 0 || !weight) continue;
+    const base = k * n * 3;
+    for (let i = 0; i < n; i++) {
+      const v = data.points[i] * 3;
+      points[v] += data.deltas[base + i * 3] * weight;
+      points[v + 1] += data.deltas[base + i * 3 + 1] * weight;
+      points[v + 2] += data.deltas[base + i * 3 + 2] * weight;
+    }
+  }
+  return points;
 }
 
 // v228: a body of any age, between MakeHuman's own: a baby of 1 year, a child of 11, a young adult of 25 and an old person of 90 (its
@@ -414,13 +455,13 @@ export function dressCharacterHuman(figure, model, human, {src, height, body, ag
 
 // v243: the realistic body's rig, for a figure: its proportions (sex, age, build) and a way to put it in any pose (each joint's turn and
 // place, every point moved by its bones). Used to dress the figure (dressHuman) and to move a character made from photos with it.
-function makeRig(figure, human, {body = 'woman', height = 1.66, shape, age = null, girl = false} = {}) {
+function makeRig(figure, human, {body = 'woman', height = 1.66, shape, age = null, girl = false, face = null} = {}) {
   const sex = body === 'woman' || (body === 'child' && girl) ? 'female' : 'male';
   const aged = bodyKey(human, sex, age ?? (body === 'child' ? 8 : 25));
   const gender = aged;  // v233: a sculpture keeps the real face (the egg head of v232 looked like a Martian)
   const asset = human.bodies[gender];
   const scale = height / asset.height;
-  const points = restShape(human, gender, shape);
+  const points = addExpression(human, restShape(human, gender, shape), face);
   const rest = Object.fromEntries(Object.entries(asset.joints).map(([name, p]) => [name, new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(scale)]));
   // the mannequin standing, then in its pose: each joint's turn from standing, and where its hips went
   const bodySpace = (node) => new THREE.Matrix4().copy(figure.body.matrixWorld).invert().multiply(node.matrixWorld);
@@ -483,9 +524,9 @@ function makeRig(figure, human, {body = 'woman', height = 1.66, shape, age = nul
   return {gender, scale, points, rest, asset, solve};
 }
 
-export function dressHuman(figure, human, {body = 'woman', height = 1.66, pose, joints, lift, shape, outfit, age = null, girl = false, plain = false, skin: painted = null, textures = null} = {}) {
+export function dressHuman(figure, human, {body = 'woman', height = 1.66, pose, joints, lift, shape, outfit, age = null, girl = false, plain = false, skin: painted = null, textures = null, face = null} = {}) {
   if (plain && outfit) outfit = {...outfit, hair: 'none'};  // a shop mannequin has no hair (it may wear clothes)
-  const {gender, scale, points, solve} = makeRig(figure, human, {body, height, shape, age, girl});
+  const {gender, scale, points, solve} = makeRig(figure, human, {body, height, shape, age, girl, face});
   // v242: painted from a photo: the body in the photo's pose, matched to where SAM 3D Body saw the person, gives each point its place in the photo
   const paint = painted?.points && textures?.front ? photoPaint(human, gender, points, scale, solve('stand', painted.pose || {}, 0), painted) : null;
   const {posed, place, skinPoints} = solve(pose, joints, lift);
@@ -520,7 +561,7 @@ export function dressHuman(figure, human, {body = 'woman', height = 1.66, pose, 
     geometry.addGroup(0, human.eyesStart, 0);
     geometry.addGroup(human.eyesStart, total - human.eyesStart, 1);
     const colours = new Float32Array(human.count * 3);
-    const tone = {0: [1, 1, 1], 1: [0.93, 0.92, 0.89], 2: [0.33, 0.22, 0.14], 3: [0.04, 0.03, 0.03]};
+    const tone = {0: [1, 1, 1], 1: [0.93, 0.92, 0.89], 2: [0.33, 0.22, 0.14], 3: [0.04, 0.03, 0.03], 4: [0.94, 0.92, 0.84], 5: [0.72, 0.38, 0.4], 6: [0.28, 0.1, 0.1]};  // v304: GNM's teeth, gums and tongue, the mouth's inside  // v304: GNM's teeth, gums and tongue
     for (let i = 0; i < human.count; i++) colours.set(tone[human.tones[i]] || tone[0], i * 3);
     geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
     const eyes = plain ? material : new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.25});
@@ -654,9 +695,11 @@ export const OUTFIT = {
   hair: ['none', 'short', 'long', 'bun', 'ponytail'],
 };
 export const OUTFIT_COLORS = {top: '#6b7f99', bottom: '#3b4150', shoes: '#2b2623', hair: '#3b2a1f'};
-const studied = {};
+const studiedAssets = new WeakMap();  // v304: one study for each body file (MakeHuman's and GNM's have other meshes)
 
 function study(human, gender) {
+  if (!studiedAssets.has(human)) studiedAssets.set(human, {});
+  const studied = studiedAssets.get(human);
   if (studied[gender]) return studied[gender];
   const body = human.bodies[gender], points = body.positions, count = human.count, names = human.joints;
   const joint = (name) => new THREE.Vector3(...body.joints[name]);

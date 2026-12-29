@@ -56,8 +56,15 @@ export const api = {
   capture: (id, clay, depth, mask, meta, ids = null) => call('POST', `${BASE}/scenes/${id}/frames`, form({clay: new File([clay], 'clay.png', {type: 'image/png'}), depth: new File([depth], 'depth.png', {type: 'image/png'}),
     ...(mask ? {mask: new File([mask], 'mask.png', {type: 'image/png'})} : {}), ...(ids ? {ids: new File([ids], 'ids.png', {type: 'image/png'})} : {}), meta: JSON.stringify(meta)})),
   removeFrame: (id, frameId) => call('DELETE', `${BASE}/scenes/${id}/frames/${frameId}`),
-  realistic: (id, frameId, prompt, references, structure, photo, angleStrength = 1, restore = '', people = null, difix = false, fidelity = 0) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/realistic`,
-    form({prompt, references, ...(restore ? {restore} : {}), ...(difix ? {difix: '1'} : {}), ...(fidelity > 0 ? {fidelity: String(fidelity)} : {}), ...(people ? {people_prompt: people.prompt, people_from: String(people.from)} : {}), ...(structure ? {structure_prompt: structure.prompt, strength: structure.strength, scan_colours: structure.scan_colours ? '1' : '', edit_model: structure.model || '', by_object: structure.by_object ? '1' : '', lock: structure.lock === false ? 'off' : '1', pipeline: structure.pipeline || '', snapback: structure.snapback === false ? '0' : '1', control: structure.control || 'depth', ...(structure.pipeline === 'texture' ? {change: String(structure.change ?? 0.85), simple: structure.simple === false ? '0' : '1', mood: structure.mood || '', style: structure.style || '', description: structure.description || '', sample_photo: structure.sample_photo || '', sample_strength: String(structure.sample_strength ?? 1), chain: structure.chain ? '1' : '', use_prepared: structure.use_prepared === false ? '0' : '1', prepare: JSON.stringify(structure.prepare || {}), finish_change: String(structure.finish_change ?? 0), absent: (structure.absent || []).join('\n')} : {}), ...(structure.pipeline === 'objects' ? {coherence: String(structure.coherence ?? 0.3), zones: JSON.stringify(structure.zones || []), absent: (structure.absent || []).join('\n')} : {})} : {}), ...(photo ? {photo, angle_strength: angleStrength} : {})})),
+  // v312: moving shots
+  takes: (id) => call('GET', `${BASE}/scenes/${id}/takes`),
+  beginTake: (id, fields) => call('POST', `${BASE}/scenes/${id}/takes`, fields),
+  takeFrames: (id, takeId, files) => { const data = new FormData(); for (const file of files) data.append('frames', file); return call('POST', `${BASE}/scenes/${id}/takes/${takeId}/frames`, data); },
+  finishTake: (id, takeId) => call('POST', `${BASE}/scenes/${id}/takes/${takeId}/finish`),
+  filmTake: (id, takeId, options) => call('POST', `${BASE}/scenes/${id}/takes/${takeId}/film`, options),
+  removeTake: (id, takeId) => call('DELETE', `${BASE}/scenes/${id}/takes/${takeId}`),
+  realistic: (id, frameId, prompt, references, structure, photo, angleStrength = 1, restore = '', people = null, difix = false, fidelity = 0, phrases = []) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/realistic`,
+    form({prompt, references, ...(phrases.length ? {phrases: JSON.stringify(phrases)} : {}), ...(structure?.looks?.length ? {looks: JSON.stringify(structure.looks)} : {}), ...(restore ? {restore} : {}), ...(difix ? {difix: '1'} : {}), ...(fidelity > 0 ? {fidelity: String(fidelity)} : {}), ...(people ? {people_prompt: people.prompt, people_from: String(people.from)} : {}), ...(structure ? {structure_prompt: structure.prompt, strength: structure.strength, scan_colours: structure.scan_colours ? '1' : '', edit_model: structure.model || '', by_object: structure.by_object ? '1' : '', lock: structure.lock === false ? 'off' : '1', pipeline: structure.pipeline || '', snapback: structure.snapback === false ? '0' : '1', control: structure.control || 'depth', ...(structure.pipeline === 'texture' ? {change: String(structure.change ?? 0.85), simple: structure.simple === false ? '0' : '1', mood: structure.mood || '', style: structure.style || '', description: structure.description || '', sample_photo: structure.sample_photo || '', sample_strength: String(structure.sample_strength ?? 1), chain: structure.chain ? '1' : '', use_prepared: structure.use_prepared === false ? '0' : '1', prepare: JSON.stringify(structure.prepare || {}), finish_change: String(structure.finish_change ?? 0), absent: (structure.absent || []).join('\n')} : {}), ...(structure.pipeline === 'objects' ? {coherence: String(structure.coherence ?? 0.3), zones: JSON.stringify(structure.zones || []), absent: (structure.absent || []).join('\n')} : {})} : {}), ...(photo ? {photo, angle_strength: angleStrength} : {})})),
   furnish: (id, fields) => call('POST', `${BASE}/scenes/${id}/furnish`, form(fields)),
   furnishApply: (id, room, proposals) => call('POST', `${BASE}/scenes/${id}/furnish-apply`, {room, proposals}),
   houseSnap: (id, plan, house) => call('POST', `${BASE}/scenes/${id}/house-snap`, {plan, house}),
@@ -72,6 +79,10 @@ export const api = {
   orbitFrames: (id, video, count, taken = []) => call('POST', `${BASE}/scenes/${id}/orbit-frames`, form({video, count, taken: taken.join(',')})),  // v275  // v262
   installDeepbump: (id) => call('POST', `${BASE}/scenes/${id}/deepbump`),  // v255
   reliefUrl: (id, path) => `${BASE}/scenes/${id}/relief?path=${encodeURIComponent(path)}`,
+  moveLikeVideo: (id, objectId, fields) => call('POST', `${BASE}/scenes/${id}/objects/${encodeURIComponent(objectId)}/moves`, form(fields)),  // v314
+  faceModelUrl: `${BASE}/face-model`,  // v315
+  keepFaceMoves: (id, clip) => call('POST', `${BASE}/scenes/${id}/face-moves`, clip),
+  castPhoto: (id, objectId, photo, name, body, paint) => call('POST', `${BASE}/scenes/${id}/objects/${encodeURIComponent(objectId)}/cast-photo`, form({photo, name, body, paint: paint ? '1' : '0'})),  // v313
   castPhotos: (id, photos, people, paint) => call('POST', `${BASE}/scenes/${id}/cast-photos`, form({photos, people: JSON.stringify(people), paint: paint ? 'true' : 'false'})),  // v254
   styleFromPhoto: (id, objectId, objects, shapes) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/style-photo`, form({objects: objects.join(','), shapes: shapes ? 'true' : 'false'})),  // v253
   wallsDrawing: (id, file) => call('POST', `${BASE}/scenes/${id}/walls-drawing`, form({drawing: file})),  // v181
@@ -123,6 +134,8 @@ export const api = {
   enlarge: (id, frameId, version, factor = 2) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/enlarge`, {version, factor}),  // v293
   installWinky: (id) => call('POST', `${BASE}/winky`, {scene: id}),
   installLiveportrait: (id) => call('POST', `${BASE}/liveportrait`, {scene: id}),  // v302
+  fixRegion: (id, frameId, version, mask, text, reference) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/fix`, form({mask, text, version, reference})),  // v308
+  checkRealistic: (id, frameId, version) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/check`, {version}),  // v307
   faces: (id, frameId, version) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/faces`, {version}),
   keepFace: (id, frameId, version, face, values) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/face`, {version, face, values, keep: true}),
   facePreview: async (id, frameId, version, face, values) => {
@@ -164,6 +177,7 @@ export const api = {
   removeVersion: (id, frameId, index) => call('DELETE', `${BASE}/scenes/${id}/frames/${frameId}/realistic/${index}`),
   prepareCapture: (id, frameId, options) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/prepare`, options),
   describeCapture: (id, frameId) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/describe-capture`),
+  draw: (id, frameId, options) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/draw`, options),  // v316
   polish: (id, frameId, version, change, model = '', room = '', style = '', snapback = false, simple = true, mood = '', fix = '', loraScale = 1, finish = false, creativity = 3, styleUse = 'look', keepPeople = true) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/polish`, {version, change, model, room, style, snapback, simple, mood, fix, lora_scale: loraScale, finish, creativity, style_use: styleUse, keep_people: keepPeople}),
   sharpen: (id, frameId, version, creativity = 3) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/sharpen`, {version, creativity}),  // v226
   stylePhotos: (id) => call('GET', `${BASE}/scenes/${id}/style-photos`),
@@ -174,11 +188,39 @@ export const api = {
   scanViewUrl: (id, objectId, source) => `${BASE}/scenes/${id}/objects/${encodeURIComponent(objectId)}/view?source=${encodeURIComponent(source)}`,
 };
 
+// v311: by Showrunner's API for plugins (WanGP 24.10), through this plugin's server; with an older WanGP, by the web calls of Showrunner's own
+// page, as before. A production comes the same from both: cast (master: '' without a picture) and shots (title, intent, cast, duration_s).
 export const showrunner = {
-  state: () => call('GET', `${SHOWRUNNER}/state`),
-  production: (id) => call('GET', `${SHOWRUNNER}/productions/${encodeURIComponent(id)}`),
-  fileUrl: (id, path) => `${SHOWRUNNER}/productions/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
-  // A picture as the start or end of a shot: Showrunner keeps it and the shot's model starts or ends on it.
-  usePicture: (id, shotId, role, blob, name) => call('POST', `${SHOWRUNNER}/productions/${encodeURIComponent(id)}/upload`,
-    form({file: new File([blob], name, {type: blob.type || 'image/png'}), role, target: shotId})),
+  official: false,
+  async state() {
+    try {
+      const found = await call('GET', `${BASE}/showrunner`);
+      if (found.available) { showrunner.official = true; return found; }
+    } catch { /* this plugin's server is older than its page */ }
+    showrunner.official = false;
+    return call('GET', `${SHOWRUNNER}/state`);
+  },
+  async production(id) {
+    const own = () => call('GET', `${SHOWRUNNER}/productions/${encodeURIComponent(id)}`);
+    if (!showrunner.official) return own();
+    // a shot's camera words are not in the API for plugins yet: taken from Showrunner's page call while it has them, for Deepy's layout
+    const [found, page] = await Promise.all([call('GET', `${BASE}/showrunner/${encodeURIComponent(id)}`), own().catch(() => null)]);
+    for (const shot of found.shots) {
+      const camera = page?.shots?.find?.((entry) => entry.id === shot.id)?.camera;
+      if (typeof camera === 'string') shot.camera = camera;
+    }
+    return found;
+  },
+  fileUrl: (id, path) => {
+    const card = /^card:(.+):(\d+)$/.exec(path || '');
+    return card ? `${BASE}/showrunner/${encodeURIComponent(id)}/cards/${encodeURIComponent(card[1])}/${card[2]}`
+      : `${SHOWRUNNER}/productions/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`;
+  },
+  // A picture of a set (path) into the production: {shot, at: 'start' | 'end'} or {card, main}. Showrunner copies it.
+  async send(id, sceneId, path, name, {shot = '', at = 'start', card = '', main = false}) {
+    if (showrunner.official) return call('POST', `${BASE}/showrunner/${encodeURIComponent(id)}/send`, {scene: sceneId, path, shot, at, card, main});
+    const blob = await (await fetch(api.fileUrl(sceneId, path))).blob();
+    return call('POST', `${SHOWRUNNER}/productions/${encodeURIComponent(id)}/upload`,
+      form({file: new File([blob], name, {type: blob.type || 'image/png'}), role: at, target: shot}));
+  },
 };

@@ -539,7 +539,7 @@ export class Stage {
   // Rendering -------------------------------------------------------------------------------------------------------------------------------
 
   requestRender() {
-    if (this.renderPending) return;
+    if (this.renderPending || this.filming) return;  // v312: while a shot is filmed its frames are the only drawing
     this.renderPending = true;
     requestAnimationFrame(() => {
       this.renderPending = false;
@@ -548,6 +548,7 @@ export class Stage {
   }
 
   resize() {
+    if (this.filming) return;
     const {clientWidth: width, clientHeight: height} = this.host;
     if (!width || !height) return;
     this.renderer.setSize(width, height);
@@ -566,6 +567,7 @@ export class Stage {
   }
 
   render() {
+    if (this.filming) return;
     const {clientWidth: width, clientHeight: height} = this.host;
     const renderer = this.renderer;
     this.projection.update();
@@ -748,7 +750,7 @@ export class Stage {
   // the moment shown. Loaded for each figure (a skinned mesh cannot simply be cloned), turned by «Turn the character round».
   showMotion(entry, figure) {
     const {data, node} = entry;
-    new GLTFLoader().loadAsync(this.fileUrl(data.animation)).then((gltf) => {
+    entry.ready = new GLTFLoader().loadAsync(this.fileUrl(data.animation)).then((gltf) => {
       if (this.objects.get(data.id) !== entry || entry.figure !== figure) return;
       const actor = gltf.scene;
       const clip = gltf.animations[0];
@@ -792,6 +794,7 @@ export class Stage {
   buildContent(entry) {
     const {data, node} = entry;
     entry.figure = null;
+    entry.ready = null;  // v312: a promise while its body, model or scan is loaded
     entry.signature = Stage.signature(data);
     if (data.type === 'figure') {
       const figure = buildFigure(data.height || 1.75, clayMaterial(CLAY, false), data.body || 'man');
@@ -813,10 +816,12 @@ export class Stage {
           return this.assetCache.get(`texture:${src}`).then((texture) => texture.clone());
         };
         const painted = data.skin?.photo && data.skin?.points ? data.skin : null;
-        Promise.all([loadHuman(new URL('../assets/human.json', import.meta.url).href), picture(painted?.photo), picture(painted?.back)]).then(([human, front, back]) => {
+        // v304: GNM's body (Google, Apache 2.0) when chosen: a face that takes the figure's expression, eyes, teeth and tongue
+        const bodyFile = data.gnm ? '../assets/gnm.json' : '../assets/human.json';
+        entry.ready = Promise.all([loadHuman(new URL(bodyFile, import.meta.url).href), picture(painted?.photo), picture(painted?.back)]).then(([human, front, back]) => {
           if (this.objects.get(data.id) !== entry || entry.figure !== figure) return;
           const skin = dressHuman(figure, human, {body: data.body || 'man', height: data.height || 1.75, pose: data.pose, joints: data.joints, lift: data.lift, shape: data.physique || {}, outfit: data.outfit || null, age: data.age || null, girl: !!data.girl, plain: !!data.plain,
-            skin: painted, textures: front ? {front, back} : null});
+            skin: painted, textures: front ? {front, back} : null, face: data.gnm ? (data.face_shape && Object.keys(data.face_shape).length ? data.face_shape : data.expression || null) : null});
           if (!this.photoColors) skin.traverse((child) => { if (child.isMesh) child.material = clayMaterial(CLAY, false); });
           this.requestRender();
         }).catch((error) => console.warn('Previs 3D: the human body could not be loaded', error));
@@ -825,7 +830,7 @@ export class Stage {
         const src = data.model;
         if (!this.assetCache.has(src)) this.assetCache.set(src, new GLTFLoader().loadAsync(this.fileUrl(src)).then((gltf) => gltf.scene));
         // v243: moved by the realistic body's skeleton (MakeHuman's skin weights) unless the figure asks for the old way
-        Promise.all([this.assetCache.get(src), data.model_rig === 'guess' ? null : loadHuman(new URL('../assets/human.json', import.meta.url).href).catch(() => null)]).then(([model, human]) => {
+        entry.ready = Promise.all([this.assetCache.get(src), data.model_rig === 'guess' ? null : loadHuman(new URL('../assets/human.json', import.meta.url).href).catch(() => null)]).then(([model, human]) => {
           if (this.objects.get(data.id) !== entry || entry.figure !== figure) return;
           const options = {src, height: data.height || 1.75, body: data.body || 'man', turn: data.model_turn || 0, pose: data.pose, joints: data.joints, lift: data.lift, bound: data.model_pose || {}};
           if (human) dressCharacterHuman(figure, model, human, {...options, age: data.age || null, girl: !!data.girl});
@@ -995,7 +1000,7 @@ export class Stage {
     if (!this.assetCache.has(src)) {
       this.assetCache.set(src, new GLTFLoader().loadAsync(this.fileUrl(src)).then((gltf) => gltf.scene));
     }
-    this.assetCache.get(src).then((model) => {
+    entry.ready = this.assetCache.get(src).then((model) => {
       if (this.objects.get(data.id) !== entry || entry.data.src !== src) return;
       const copy = model.clone(true);
       const roomShape = shapeFor({...data, src: ''});
@@ -1058,7 +1063,7 @@ export class Stage {
     const src = data.src;
     if (!src) return;
     if (!this.scanCache.has(src)) this.scanCache.set(src, new PLYLoader().loadAsync(this.fileUrl(src)));
-    this.scanCache.get(src).then((geometry) => {
+    entry.ready = this.scanCache.get(src).then((geometry) => {
       if (this.objects.get(data.id) !== entry || entry.data.src !== src) return;
       const coloured = geometry.hasAttribute('color') && !this.clayScans;
       const material = new THREE.PointsMaterial({size: data.point_size || 0.02, vertexColors: coloured, color: coloured ? 0xffffff : CLAY, sizeAttenuation: true});
@@ -2162,6 +2167,117 @@ export class Stage {
       ids: ids ? await (await fetch(ids.url)).blob() : null, idsLegend: ids ? ids.legend : [], figures: this.figuresInFrame(camera)};
   }
 
+  // v312: a moving shot. path (motion.js shotPath): where everything is at each frame. The set is put there frame by frame, drawn from the
+  // moving camera and given to onFrame(index, clay, depth) as JPEGs; the depth map keeps one scale for the whole shot, or it would flicker.
+  // frames: which ones to draw (all by default). The set comes back as it was at the end, also when stopped() says so.
+  async film(path, {width, height, frames = null, depth = true, stopped = () => false, onFrame}) {
+    const id = '__film_camera__';
+    const original = this.document;
+    const renderer = this.renderer;
+    const size = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio();
+    const list = frames || Array.from({length: path.count}, (_, index) => index);
+    const picture = () => new Promise((resolve, reject) => renderer.domElement.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('No picture'))), 'image/jpeg', 0.93));
+    const put = async (moment) => {
+      const waits = [];
+      const here = new Set(moment.objects.map((item) => item.id));
+      for (const [key, entry] of this.objects) if (!here.has(key)) entry.node.visible = false;
+      for (const data of moment.objects) {
+        let entry = this.objects.get(data.id);
+        if (!entry) entry = this.addObject(data);
+        else if (entry.data !== data) {
+          const plain = data.type === 'figure' && !data.human && !data.model && !data.animation;
+          const bare = ({pose, joints, lift, ...rest}) => Stage.signature(rest);
+          const posed = plain && entry.figure && bare(entry.data) === bare(data);
+          entry.data = data;
+          if (posed) { applyPose(entry.figure, data.pose, data.joints || {}, data.lift || 0); entry.signature = Stage.signature(data); }
+          else if (entry.signature !== Stage.signature(data)) this.rebuild(entry);
+          this.placeNode(entry);
+        }
+        entry.node.visible = !data.hidden_in_frames;
+        if (entry.ready) waits.push(entry.ready);
+      }
+      await Promise.all(waits);
+      const shot = this.cameras.get(id);
+      if (shot) { shot.data = {...moment.camera, id}; this.placeCamera(shot); } else this.addCamera({...moment.camera, id});
+      return this.cameras.get(id);
+    };
+    this.filming = true;
+    this.transform.detach();
+    const shown = [this.helpers, this.transform.getHelper(), this.grid].map((node) => [node, node.visible]);
+    for (const [node] of shown) node.visible = false;
+    try {
+      renderer.setPixelRatio(1);
+      renderer.setSize(width, height, false);
+      renderer.setViewport(0, 0, width, height);
+      renderer.setScissorTest(false);
+      renderer.localClippingEnabled = false;
+      const draw = async (index, each) => {
+        const entry = await put(path.at(index));
+        const camera = entry.camera;
+        camera.aspect = width / height;
+        this.applyLens(entry);
+        this.content.traverse((node) => {
+          if (node.userData.helper) node.visible = false;
+          else if (node.userData.placeholder && node.material.transparent) Object.assign(node.material, {transparent: false, opacity: 1, depthWrite: true, needsUpdate: true});
+        });
+        const removed = this.removedNodes(entry);
+        for (const node of removed) node.visible = false;
+        renderer.clippingPlanes = this.cutPlanes(entry);
+        if (this.spark) {
+          this.syncSplatCuts(renderer.clippingPlanes, false);
+          this.applySplatCleanup();
+          await this.spark.update({scene: this.scene, camera});
+        }
+        this.projection.update();
+        return each(camera, entry);
+      };
+      let near = Infinity, far = 0;
+      if (depth) {
+        for (const share of [0, 0.25, 0.5, 0.75, 1]) {
+          const range = await draw(Math.round(share * (path.count - 1)), (camera) => { const show = this.hideSplats(); try { return this.depthRange(camera); } finally { show(); } });
+          near = Math.min(near, range[0]); far = Math.max(far, range[1]);
+        }
+      }
+      for (const index of list) {
+        if (stopped()) return false;
+        await draw(index, async (camera, entry) => {
+          if (entry.data.plate && entry.data.plate_background) await this.plateTexture(entry.data.plate).ready;
+          const restorePlate = this.applyPlateBackground(entry);
+          renderer.render(this.scene, camera);
+          const clay = await picture();
+          restorePlate();
+          let map = null;
+          if (depth) {
+            const show = this.hideSplats();
+            const background = this.scene.background;
+            Object.assign(depthMaterial.uniforms.near, {value: near});
+            Object.assign(depthMaterial.uniforms.far, {value: far});
+            depthMaterial.uniforms.pointScale.value = height / 2;
+            depthMaterial.uniforms.pointSize.value = Math.max(0.005, ...[...this.objects.values()].filter((one) => one.data.type === 'scan').map((one) => (one.data.point_size || 0.02) * 2.5 * Math.max(...one.data.scale)));
+            this.scene.background = new THREE.Color(0x000000);
+            this.scene.overrideMaterial = depthMaterial;
+            try { renderer.render(this.scene, camera); map = await picture(); } finally { this.scene.overrideMaterial = null; this.scene.background = background; show(); }
+          }
+          await onFrame(index, clay, map);
+        });
+      }
+      return true;
+    } finally {
+      const entry = this.cameras.get(id);
+      if (entry) { this.removeCamera(entry); this.cameras.delete(id); }
+      for (const [node, visible] of shown) node.visible = visible;
+      renderer.localClippingEnabled = true;
+      renderer.clippingPlanes = [];
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(size.x, size.y, false);
+      renderer.domElement.style.width = renderer.domElement.style.height = '';
+      this.filming = false;
+      this.load(original);
+      this.attachTransform();
+      this.resize();
+    }
+  }
+
   // Which object each pixel of the frame shows: every object of the set in a flat colour of its own, without light (black for figures,
   // scans and anything else). The set knows exactly where each thing is, so the realistic pass can check each one and repaint it alone,
   // as a segmentation model would, but with no model and no mistakes. Colours 40 apart on each channel: the antialiased edges between
@@ -2300,6 +2416,110 @@ export class Stage {
   }
 
   // Each figure's place in the frame, for the realistic prompt ("the figure on the left is ...").
+  // v306 (from the article the user shared: look for what is wrong, not only whether it looks good): a check of a shot before it is made
+  // realistic. For each figure the camera sees: does it stand on something (not floating, not sunk in the floor), do its hands, elbows,
+  // knees, feet or head go into a piece of furniture, does the frame cut its head or cut it at the knees or the ankles, is its head
+  // hidden behind something. Each finding with where it shows in the frame (0..1), to be drawn over the shot.
+  reviewShot(cameraId) {
+    const entry = this.cameras.get(cameraId);
+    if (!entry) return [];
+    const camera = this.frameCamera(entry);
+    const issues = [];
+    const removed = new Set(this.removedNodes(entry));
+    const meshesOf = (node) => {
+      const meshes = [];
+      node.traverse((child) => {
+        if (!child.isMesh || child.userData.helper || child.userData.placeholder) return;
+        for (let up = child; up; up = up.parent) { if (up.userData?.helper || !up.visible || removed.has(up)) return; }
+        meshes.push(child);
+      });
+      return meshes;
+    };
+    const solids = [...this.objects.values()].filter((other) => other.data.type !== 'figure' && other.node && !other.data.hidden_in_frames)
+      .map((other) => ({entry: other, meshes: meshesOf(other.node), box: new THREE.Box3().setFromObject(other.node)})).filter((solid) => solid.meshes.length);
+    const allMeshes = solids.flatMap((solid) => solid.meshes);
+    const owner = new Map(solids.flatMap((solid) => solid.meshes.map((mesh) => [mesh, solid.entry])));
+    const ray = new THREE.Raycaster();
+    const screen = (point) => {
+      const p = point.clone().project(camera);
+      return {x: (p.x + 1) / 2, y: (1 - p.y) / 2, inside: p.z < 1 && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1, ndc: p};
+    };
+    // both faces count while testing (a ray from inside a closed box meets only its back faces)
+    const doubleSided = (meshes, run) => {
+      const kept = [];
+      for (const mesh of meshes) for (const material of [].concat(mesh.material)) { kept.push([material, material.side]); material.side = THREE.DoubleSide; }
+      try { return run(); } finally { for (const [material, side] of kept) material.side = side; }
+    };
+    const insideOf = (point, solid) => {
+      if (!solid.box.containsPoint(point)) return false;
+      return [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0)].filter((direction) => {
+        ray.set(point, direction);
+        ray.far = 50;
+        return ray.intersectObjects(solid.meshes, false).length % 2 === 1;
+      }).length >= 2;
+    };
+    doubleSided(allMeshes, () => {
+      for (const figure of this.objects.values()) {
+        const data = figure.data;
+        if (data.type !== 'figure' || !figure.figure || data.hidden_in_frames) continue;
+        const at = (name) => figure.figure.joints[name].getWorldPosition(new THREE.Vector3());
+        const hips = at('hips'), head = at('head');
+        const seen = screen(hips), headSeen = screen(head);
+        if (!seen.inside && !headSeen.inside) continue;
+        const name = data.name || 'Figure';
+        const body = new THREE.Box3();
+        for (const mesh of meshesOf(figure.node)) body.expandByObject(mesh, true);
+        if (body.isEmpty()) continue;
+        const height = body.max.y - body.min.y;
+        // 1. standing on something: what lies under its lowest point (the floor at 0 when nothing does)
+        const swimming = data.pose === 'swim' || /swim|nedant|nadant/.test(`${data.description || ''}`);
+        if (!(Number(data.lift) > 0) && !swimming) {
+          const low = body.min.y;
+          const from = new THREE.Vector3(hips.x, low + 0.6, hips.z);
+          ray.set(from, new THREE.Vector3(0, -1, 0));
+          ray.far = 30;
+          const hit = ray.intersectObjects(allMeshes, false).find((found) => found.point.y < low + 0.55);
+          const support = hit ? hit.point.y : 0;
+          const gap = low - support;
+          const foot = screen(new THREE.Vector3(hips.x, low, hips.z));
+          if (gap > 0.04) issues.push({kind: 'floats', id: data.id, name, cm: Math.round(gap * 100), x: foot.x, y: foot.y});
+          else if (gap < -0.04 && (!hit || owner.get(hit.object)?.data.type !== 'scan')) issues.push({kind: 'sinks', id: data.id, name, cm: Math.round(-gap * 100), x: foot.x, y: foot.y});
+        }
+        // 2. a hand, an elbow, a knee, a foot or the head inside a piece of furniture
+        const tips = {l_wrist: [0, -0.08, 0], r_wrist: [0, -0.08, 0], l_ankle: [0, -0.04, 0.06], r_ankle: [0, -0.04, 0.06]};
+        for (const joint of ['head', 'l_wrist', 'r_wrist', 'l_elbow', 'r_elbow', 'l_knee', 'r_knee', 'l_ankle', 'r_ankle']) {
+          const point = tips[joint] ? figure.figure.joints[joint].localToWorld(new THREE.Vector3(...tips[joint]).multiplyScalar(height / 1.7)) : at(joint);
+          const into = solids.find((solid) => solid.entry.data.type !== 'floor' && solid.entry.data.type !== 'scan' && insideOf(point, solid));
+          if (into) {
+            const where = screen(point);
+            issues.push({kind: 'inside', id: data.id, name, joint, object: into.entry.data.name || into.entry.data.type, x: where.x, y: where.y});
+          }
+        }
+        // 3. the frame: the head cut at the top, a cut at the knees or the ankles, half the body out at a side
+        const top = screen(new THREE.Vector3(head.x, body.max.y, head.z));
+        if (headSeen.inside && top.ndc.y > 1) issues.push({kind: 'head_cut', id: data.id, name, x: Math.min(1, Math.max(0, headSeen.x)), y: 0.02});
+        for (const joint of ['l_knee', 'r_knee', 'l_ankle', 'r_ankle']) {
+          const p = screen(at(joint));
+          if (Math.abs(p.ndc.x) <= 1 && Math.abs(p.ndc.y + 1) < 0.05 && seen.inside) {
+            issues.push({kind: joint.endsWith('knee') ? 'cut_knees' : 'cut_ankles', id: data.id, name, x: p.x, y: 0.98});
+            break;
+          }
+        }
+        const left = screen(at('l_shoulder')), right = screen(at('r_shoulder'));
+        if (headSeen.inside && (Math.abs(left.ndc.x) > 1) !== (Math.abs(right.ndc.x) > 1)) issues.push({kind: 'half_out', id: data.id, name, x: Math.min(0.98, Math.max(0.02, headSeen.x)), y: headSeen.y});
+        // 4. the head hidden from the camera by something else
+        if (headSeen.inside) {
+          const toHead = head.clone().sub(camera.position);
+          ray.set(camera.position, toHead.clone().normalize());
+          ray.far = toHead.length() - height * 0.08;
+          const blocking = ray.intersectObjects(allMeshes, false)[0];
+          if (blocking) issues.push({kind: 'hidden', id: data.id, name, object: owner.get(blocking.object)?.data.name || '', x: headSeen.x, y: headSeen.y});
+        }
+      }
+    });
+    return issues;
+  }
+
   figuresInFrame(camera) {
     const figures = [];
     for (const entry of this.objects.values()) {

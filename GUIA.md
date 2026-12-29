@@ -108,7 +108,11 @@ Tot el que surt de Deepy es pot moure, canviar o esborrar després.
 - **Mobles d'una foto**: una foto d'una habitació; cada moble surt com un objecte per separat, dret a terra i en metres.
   A **Busca també** pots afegir coses que vulguis que trobi (hamaca, piano…), en català o en anglès.
 - **El plànol d'una casa a partir de fotos**, **Comprova la casa amb fotos**: per contrastar la casa 3D amb fotos reals.
-- **Recorregut per la casa**: una càmera a cada habitació, en l'ordre d'un passeig (vegeu l'apartat 7).
+- **Storyboard** (a dalt de tot dels fotogrames): baixa un PDF amb tots els fotogrames en fulls A4, en ordre i numerats. De cada pla
+hi surt la imatge (la realista amb el fang en un racó, només la realista o només el fang), el nom de la càmera, l'objectiu, l'alçada
+de la càmera, qui hi surt i les **Notes per al storyboard** que hagis escrit a la càmera. Tries 2, 3 o 4 plans per fila.
+
+**Recorregut per la casa**: una càmera a cada habitació, en l'ordre d'un passeig (vegeu l'apartat 7).
 
 ### Plantes
 
@@ -168,7 +172,9 @@ Selecciona l'escaneig i, a l'inspector:
 
 - **Postura**: la llista de postures, o **P** per moure cada articulació a mà. **Enlaire** l'aixeca de terra.
 - **Com a la foto…**: la figura copia la postura d'una persona d'una foto (braços, cames, esquena, cap i mans).
-- **Moviment d'un vídeo**: la figura es mou com la persona d'un vídeo curt; amb el lliscador tries quin moment es veu.
+- **Que es mogui com un vídeo**: la figura copia el que fa la persona d'un vídeo, amb el seu propi cos. Tria el vídeo (una persona, tot el cos a la vista, càmera quieta, sense talls), on comença i quant dura. Després pots triar el tros, la velocitat, si es repeteix i si avança per terra. Es veu al **Pla en moviment**; **Moment** tria com queda al plató.
+- **La cara d'un vídeo**: la figura copia les expressions, els llavis, els ulls i el cap d'algú que parla o actua davant la càmera. Et pots gravar tu amb el mòbil, de prop i de cara. Es llegeix al navegador mateix: el vídeo no s'envia enlloc. La **força de l'expressió** la fa més suau o més marcada. Si el vídeo del cos també ensenya bé la cara, marca-hi **La cara també**. No va amb personatges 3D fets amb fotos.
+- **Un model 3D animat**: una altra manera, que converteix la persona del vídeo en un model 3D sencer que es mou; amb el lliscador tries quin moment es veu. No es mou al «Pla en moviment».
 - **Cos realista**: un cos humà de debò en lloc del maniquí, amb edat, pes, musculatura, roba, cabell i sabates.
   Entre la roba hi ha **biquini** i **banyador**. La roba és orientativa: la imatge realista dibuixa la roba de debò a partir
   de la **Roba**, l'**Aspecte** i les fotos.
@@ -179,6 +185,8 @@ Selecciona l'escaneig i, a l'inspector:
   que la porta: només se n'agafa la roba). Si escrius un biquini o un banyador, el cos realista també es vesteix així.
   També ho pots posar directament a «Una persona, descrita».
 - **Personatge 3D → Fes el personatge**: un personatge 3D fet a partir de fotos d'algú, posat sobre la figura.
+- **Cara que es mou** (amb **Cos realista**): fa servir el cos de GNM, de Google, que té ulls, dents i llengua. Amb aquest cos,
+  l'**Expressió** es veu també en 3D: al plató, a l'Estudi de retrat i a les captures.
 - **Expressió**: neutra, somriu, somriure ample, riu, sorpresa, morrets, arrufa les celles, trista, enfadada, ulls entretancats,
   celles amunt, ulls tancats o arrufa el nas, o escrita amb les teves paraules. Surt a la imatge realista (la cara 3D no canvia).
 - **Mirada**: cap on mira el cap, o a la càmera.
@@ -192,6 +200,10 @@ Selecciona l'escaneig i, a l'inspector:
   - **Fons** gris, blanc, negre o verd (per retallar), l'**objectiu**, d'on ve la llum i a quina alçada, la llum de contorn i l'ombra.
   - **Desa aquesta vista**, o **Desa totes les vistes (zip)**: les sis vistes d'un cop (o 24, en totes les maneres de veure-la),
     per fer-les servir de referència.
+- **Estudi d'objecte → Obre l'estudi…** (a l'inspector de qualsevol moble, cotxe o model): el mateix per a les coses. Hi ha també
+  vistes des de dalt, quatre formats i el fons **transparent**. **Tota l'habitació…** mostra tot el que hi ha a la seva habitació i,
+  sense res seleccionat, **Tot el plató…** ho mostra tot, sense teulada ni sostres si vols. Si el model mira cap a una altra banda,
+  prem **El davant és un altre costat**. El plató no canvia.
 
 **Persones** (a dalt) és el repartiment: hi poses una foto de cada persona i Deepy dona a cada figura la foto que li toca.
 
@@ -202,8 +214,27 @@ Selecciona l'escaneig i, a l'inspector:
 3. **Imatge per calcar** (opcional): una imatge damunt la vista per fer coincidir el plató amb una foto real. No surt mai als fotogrames.
 4. Les càmeres fetes a partir de les fotos d'un escaneig poden fer servir la foto **de fons**: el que poses en 3D queda davant
    de la foto, i allò que hi ha darrere de l'escaneig s'amaga. Pots acostar-t'hi (zoom) i afinar la foto.
-5. **Captura el fotograma** (**Espai**): desa el render de fang, el mapa de profunditat i on és cada persona.
+5. **Revisa el pla** (a l'inspector de la càmera): abans de fer-lo realista, mostra la vista de la càmera amb un cercle vermell a
+   cada problema: figures que suren o s'enfonsen, mans, colzes, genolls, peus o el cap ficats dins d'un moble, el cap tallat per
+   dalt, un tall just als genolls o als turmells, una figura mig fora per un costat o amb el cap amagat darrere d'alguna cosa.
+   Clicant una línia selecciones aquella figura per arreglar-ho.
+6. **Captura el fotograma** (**Espai**): desa el render de fang, el mapa de profunditat i on és cada persona.
    Per a un pla amb moviment, captura l'inici, canvia les postures i captura el final.
+
+**Pla en moviment** (al costat de Storyboard): el plató de fang, animat.
+
+1. Captura un fotograma. Canvia les persones de lloc i de postura, mou la càmera si vols, i captura'n un altre.
+2. Prem **Pla en moviment**, tria **Des de** i **Fins a**, i la durada (de 4,5 a 15 segons). Qui canvia de lloc hi va caminant.
+   Si ha de voltar una taula, captura també un fotograma a mig camí i marca'l a **Passant per**.
+   Amb una figura que es mou com un vídeo n'hi ha prou amb un fotograma. Per a cops, salts i balls, marca **Acció ràpida**: es filma a
+   càmera lenta i el pas realista el torna a la velocitat normal (un pla de 5 segons en dona 2,5).
+   Quan el facis realista, **Què segueix** tria entre els volums (plans generals) i les línies fines del fang (primers plans i cares que
+   parlen: el mapa de profunditat gairebé no ensenya la boca). Si surten massa marcats el cabell o la roba del fang, abaixa **Seguir el plató**.
+3. **Vista prèvia** t'ho ensenya en un moment. **Fes el pla** en fa dos vídeos: el de fang i el mapa de profunditat.
+4. **Fes-lo realista amb H3…**: MiniMax H3 segueix aquell moviment. Abans, fes realista el primer fotograma: el vídeo n'agafa l'aspecte.
+   Prova'l primer a 480p i en mode ràpid.
+
+Amb un sol fotograma, a **Fins a** pots triar un moviment de càmera: acostar-se, fer la volta, pujar, girar…
 
 **Recorregut per la casa**: una càmera a cada habitació, entrant per la porta, i un fotograma de cadascuna. Fes realista el primer
 amb «El mateix per a totes les habitacions del recorregut» i després envia-ho tot a Showrunner.
@@ -214,8 +245,14 @@ Obre un fotograma i prem **Fes-lo realista**.
 
 - **Model**: el que fa la imatge (Qwen Image 2.1, Qwen Image Edit 2511, H3-Image, P-H3-Image…).
 - **Imatges de referència**: fotos que diuen com ha de ser cada cosa. De cadascuna digues si és una **persona** (i quina figura),
-  el **lloc**, un **objecte** o un **estil**. Amb una foto del lloc real, pots triar si n'agafa només la llum i l'aspecte o també
-  el contingut.
+  el **lloc**, un **objecte**, un **estil** (tot l'aspecte) o **només una part de l'aspecte**. Amb una foto del lloc real, pots triar si
+  n'agafa només la llum i l'aspecte o també el contingut.
+  - **Només una part de l'aspecte**: marca què n'ha d'agafar, una cosa o més d'una: **la llum**, **els colors**, **el material** o
+    **l'ambient** (hora, temps, boira). Amb el material, escriu on va («el sofà», «el terra»); si ho deixes buit, va allà on encaixi.
+  - **No n'agafis**: el que no ha de copiar d'aquella foto («els mobles», «el rètol»). Ho pots escriure en català.
+  - Va millor que cada foto doni una cosa diferent. Si dues donen la llum, t'avisa.
+  - A «Textura + realisme» també es fan servir (menys les fotos de lloc). A «Objecte per objecte», «Pas a pas» i «Ideogram», no:
+    allà cada cosa surt de la seva pròpia foto, i les referències es veuen apagades.
 - **Respecta les posicions**: primer es dibuixa una foto sobre el mapa de profunditat, perquè les parets, els mobles i les persones
   quedin al seu lloc. Va molt bé en plans tancats.
 - Les persones amb **foto real** es tornen a dibuixar a partir de la seva foto, amb la postura de la figura.
@@ -230,6 +267,11 @@ Sobre una imatge realista:
   Si busques «taula» i en surten tres, **Assigna-les totes** dona a cada objecte la seva.
 - **Afinar i ampliar**: **Només afina aquesta** (més nitidesa) o **Només amplia aquesta ×2/×4, fidel (WinkyUpscaler)**,
   que fa la imatge més gran sense inventar res.
+- **Comprova-la**: compara la imatge realista amb la de fang fent servir SAM 3. Marca amb un requadre vermell una figura que no hi és
+  o s'ha mogut, una persona que no és al plató i un objecte gran que no hi és o ha canviat.
+- **Corregeix només això**: pinta amb el pinzell la part que està malament (una mica més enllà), escriu què hi falla o com ha de
+  ser («aquesta mà té sis dits», «el quadre és una marina») i, si vols, posa-hi una foto de com ha de quedar. Només es torna a fer
+  aquella part; la resta de la imatge queda igual i surt com a versió nova, per comparar-la amb el lliscador.
 - **Retoca la cara** (cal baixar LivePortrait a **Models → Cares amb lliscadors**): mou la cara de la mateixa imatge amb lliscadors.
   Si hi ha més d'una persona, clica la cara que vols. Pots girar una mica el cap, obrir o tancar els ulls, picar l'ullet, moure
   les celles i la mirada, obrir la boca, somriure, ensenyar les dents o fer morrets; els botons (somriu, sorpresa, ulls tancats…)
@@ -237,6 +279,13 @@ Sobre una imatge realista:
   era, i **Desa-la com a versió nova** la guarda. Els girs petits queden millor; per girar molt el cap, gira el de la figura.
 - **Retoca-la a WanDini**: obre la imatge a WanDini (WanGP 24) per girar-hi un objecte en 3D o retocar-la.
 - **Fes una altra versió**, compara versions amb el lliscador, **Desa aquesta imatge** o **Desa tots els passos**.
+
+### Dibuixar-la: anime, còmic, aquarel·la
+
+El botó **Dibuix** de cada fotograma (o **Dibuixa-la…** quan mires una versió) el dibuixa en un altre estil: **anime**, **anime senzill** (línia
+neta i colors plans), **còmic**, **aquarel·la** o **dibuixos en 3D**. Pot partir del fang o d'una imatge realista ja feta, que sol sortir millor.
+El dibuix es guarda com una versió més. A partir del segon, tria a **Mateix traç i personatges que** un dibuix anterior, perquè tothom sigui el
+mateix personatge a tots els plans. Un **Pla en moviment** que comença amb un dibuix també surt dibuixat.
 
 ### Persones que no estan dretes
 
@@ -258,7 +307,14 @@ Els altres models (Grog3D, MoGe-2, SAM 3, SAM 3D Body, Qwen…) els descarrega W
 ## 10. Showrunner i Deepy
 
 - Pots demanar a **Deepy** que munti un plató, hi posi persones, enquadri plans i torni les imatges realistes d'inici i de final.
-- **Envia** porta una imatge realista a un pla de Showrunner com a imatge d'inici o de final.
+- **Des de Showrunner** (WanGP 24.10 o posterior): a **Cast**, cada fitxa de **lloc** té el botó **Open in Previs 3D**. La primera vegada
+  tries com començar: un plató nou amb la seva descripció, un de nou a partir de les seves imatges, o un que ja tens. Després, el botó
+  obre sempre el plató d'aquell lloc.
+- **El repartiment**: sense res seleccionat, el panell del plató mostra les persones de la producció. **Posa-la al plató…** fa que una
+  figura sigui aquella persona, amb el nom, la foto i, si vols, l'aspecte en 3D. Si canvies la foto a Showrunner, prem **↻**.
+- Si el plató és un lloc de la producció, la imatge d'aquell lloc dona l'aspecte a la imatge realista. La pots treure de la llista.
+- **Envia** (a cada fotograma) porta la imatge a un pla, com a inici o final, o a la fitxa d'un **lloc**. «Com a imatge principal» fa que
+  els plans d'aquell lloc la facin servir. A Showrunner ho pots desfer. Si la fitxa o el pla està bloquejat, t'ho diu.
 - Previs pot llegir el guió 3D de Showrunner i muntar-ne el plató.
 
 ## 11. Si alguna cosa falla
@@ -275,4 +331,4 @@ Els altres models (Grog3D, MoGe-2, SAM 3, SAM 3D Body, Qwen…) els descarrega W
 
 Previs 3D és un projecte personal i no comercial. Alguns models de WanGP que fa servir (SAM 3D, ActionMesh i altres) només es
 poden fer servir per a **ús no comercial**. El cos humà ve de MakeHuman / MPFB2 (CC0, domini públic). WinkyUpscaler 2 és de
-llicència Apache-2.0. Els detalls de cada model són al [README](README.md).
+llicència Apache-2.0, com MediaPipe, el lector de cares de Google. Els detalls de cada model són al [README](README.md).

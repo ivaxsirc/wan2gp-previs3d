@@ -124,12 +124,39 @@ def normalize_object(raw: Any, taken: set[str]) -> dict[str, Any] | None:
         item["model"] = _text(raw.get("model"), 300)  # v216: the character's mesh, made from its photos (character.js puts it on the skeleton)
         item["animation"] = _text(raw.get("animation"), 300)  # v227: its motion from a video (ActionMesh V2): an animated GLB
         item["animation_length"] = _number(raw.get("animation_length"), 0.0, 0.0, 3600.0)
+        # v314: it moves like the person of a video, with its own body: the motion's file (motionclip.py), and how it is used
+        moves = _text(raw.get("moves"), 300)
+        item["moves"] = moves if moves.startswith("motions/") and moves.endswith(".json") and ".." not in moves else ""
+        if item["moves"]:
+            length = item["moves_length"] = _number(raw.get("moves_length"), 0.0, 0.0, 600.0)
+            item["moves_name"] = _text(raw.get("moves_name"), 80)
+            item["moves_from"] = _number(raw.get("moves_from"), 0.0, 0.0, length)
+            item["moves_to"] = _number(raw.get("moves_to"), length, 0.0, length)
+            item["moves_at"] = _number(raw.get("moves_at"), 0.0, 0.0, length)  # the moment the figure shows in the set
+            item["moves_speed"] = _number(raw.get("moves_speed"), 1.0, 0.1, 4.0)
+            item["moves_loop"] = bool(raw.get("moves_loop"))
+            item["moves_travel"] = raw.get("moves_travel") is not False
+        # v315: its face moves like the one of a video (web/js/face.js reads it), and the face shown in the set (GNM's expressions)
+        face = _text(raw.get("face_moves"), 300)
+        item["face_moves"] = face if face.startswith("motions/") and face.endswith(".json") and ".." not in face else ""
+        if item["face_moves"]:
+            length = item["face_moves_length"] = _number(raw.get("face_moves_length"), 0.0, 0.0, 600.0)
+            item["face_moves_name"] = _text(raw.get("face_moves_name"), 80)
+            item["face_moves_from"] = _number(raw.get("face_moves_from"), 0.0, 0.0, length)
+            item["face_moves_at"] = _number(raw.get("face_moves_at"), 0.0, 0.0, length)
+            item["face_moves_strength"] = _number(raw.get("face_moves_strength"), 1.0, 0.0, 2.0)
+            item["face_moves_head"] = raw.get("face_moves_head") is not False
+            item["face_moves_body"] = bool(raw.get("face_moves_body"))  # read from the same video as the body: they go together
+        shape = raw.get("face_shape")
+        if isinstance(shape, dict):
+            item["face_shape"] = {str(key)[:40]: round(_number(value, 0.0, 0.0, 2.0), 3) for key, value in list(shape.items())[:80] if _number(value, 0.0, 0.0, 2.0) >= 0.01}
         item["moment"] = _number(raw.get("moment"), 0.0, 0.0, 3600.0)  # the second of that motion the figure shows
         age = raw.get("age")  # v228: its age in years (the realistic body's proportions follow it), and whether a child is a girl
         if isinstance(age, (int, float)) and not isinstance(age, bool):
             item["age"] = int(_number(age, 25, 1, 90))
         item["girl"] = bool(raw.get("girl"))
         item["plain"] = bool(raw.get("plain"))
+        item["gnm"] = bool(raw.get("gnm"))  # v304: GNM's body (a face with expressions, eyes, teeth) instead of MakeHuman's
         painted = raw.get("skin") if isinstance(raw.get("skin"), dict) else {}  # v242: the body painted from a photo
         if painted.get("photo") and isinstance(painted.get("points"), dict):
             def three(value):
@@ -372,7 +399,8 @@ def normalize_scene(raw: Any, previous: dict[str, Any] | None = None) -> dict[st
                      "ground": bool(lighting.get("ground", True)),
                      # the clay in the colours of the room's photos (each thing's "color" and "texture"), or all grey
                      "photo_colors": bool(lighting.get("photo_colors", True))},
-        "link": {"production": _text(link.get("production"), 120), "shot": _text(link.get("shot"), 120)},
+        "link": {"production": _text(link.get("production"), 120), "shot": _text(link.get("shot"), 120),
+                 "card": _text(link.get("card"), 120)},
         "revision": int(previous.get("revision") or 0),
         "updated": previous.get("updated") or time.time(),
     }

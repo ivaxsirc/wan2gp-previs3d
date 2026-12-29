@@ -107,7 +107,11 @@ Everything Deepy makes can be moved, changed or deleted afterwards.
 - **Furniture from a photo**: one photo of a room; each piece of furniture becomes its own object, standing on the floor, in metres.
   In **Also look for** you can add more things to find (hammock, piano…).
 - **A house plan from photos**, **Check the house with photos**: compare the 3D house with real photos.
-- **A tour of the house**: a camera in each room, in the order of a walk (see section 7).
+- **Storyboard** (at the top of the frames): downloads a PDF with every frame on A4 pages, in order and numbered. Each shot shows its
+picture (the realistic one with the clay in a corner, only the realistic one or only the clay), the camera's name, lens, camera height,
+who is in it and the **Notes for the storyboard** written in the camera. Choose 2, 3 or 4 shots per row.
+
+**A tour of the house**: a camera in each room, in the order of a walk (see section 7).
 
 ### Storeys
 
@@ -167,7 +171,9 @@ Select the scan and, in the right panel:
 
 - **Pose**: the list of poses, or **P** to turn each joint by hand. **Off the floor** lifts it.
 - **Like in a photo…**: the figure copies the pose of a person in a photo (arms, legs, back, head and hands).
-- **Motion from a video**: the figure moves like the person in a short video; the slider chooses the moment shown.
+- **Move like in a video**: the figure copies what the person of a video does, with its own body. Choose the video (one person, whole body in view, camera still, no cuts), where it begins and how long it lasts. Then choose the part, the speed, whether it repeats and whether it goes over the floor. You see it in **Moving shot**; **Moment** chooses how it stands in the set.
+- **The face of a video**: the figure copies the expressions, lips, eyes and head of someone who talks or acts to the camera. You can record yourself with the phone, close and from the front. It is read in the browser itself: the video is not sent anywhere. **Expression strength** makes it softer or stronger. If the video of the body shows the face well too, tick **Its face too** there. It does not work with 3D characters made from photos.
+- **A moving 3D model**: another way, which turns the person of the video into a whole 3D model that moves; the slider chooses the moment shown. It does not move in «Moving shot».
 - **Realistic body**: a real human body instead of the mannequin, with age, weight, muscle, clothes, hair and shoes.
   The clothes include a **bikini** and a **swimsuit**. They are a guide: the realistic picture draws the real clothes from
   **Clothes**, **Looks** and the photos.
@@ -178,6 +184,8 @@ Select the scan and, in the right panel:
   alone or someone wearing it: only the clothes are taken). If you write a bikini or a swimsuit, the realistic body is dressed so too.
   You can also set them straight away in «A person, described».
 - **3D character → Make the character**: a 3D character made from photos of someone, put on the figure.
+- **Face that moves** (with **Realistic body**): uses Google's GNM body, with eyes, teeth and tongue. With it, the **Expression**
+  shows in 3D too: in the set, the Portrait studio and the captures.
 - **Expression**: neutral, smile, big smile, laughing, surprised, pucker, frown, sad, angry, squint, brows up, eyes closed or
   scrunch, or in your own words. It shows in the realistic picture (the 3D face does not change).
 - **Eyes**: where the head looks, or at the camera.
@@ -189,6 +197,10 @@ Select the scan and, in the right panel:
   - **How it looks**: as it is, white clay, wireframe or skeleton (the left side in blue, the right in red).
   - **Backdrop** grey, white, black or green (to cut out), the **lens**, where the light comes from and how high, the rim light and the shadow.
   - **Save this view**, or **Save every view (zip)**: the six views at once (or 24, in every way of seeing it), to use as references.
+- **Object studio → Open the studio…** (in the inspector of any piece of furniture, car or model): the same for things, with views
+  from above, four picture shapes and a **transparent** backdrop. **Its whole room…** shows everything in its room and, with nothing
+  selected, **The whole set…** shows it all, without roofs or ceilings if you like. If a model faces another way, press **Its front is
+  on another side**. The set does not change.
 
 **People** (at the top) is the cast: give a photo of each person and Deepy gives each figure its photo.
 
@@ -199,8 +211,26 @@ Select the scan and, in the right panel:
 3. **Picture to trace** (optional): a picture over the view, to match the set to a real photo. It never shows in the frames.
 4. Cameras made from a scan's photos can use the photo **as the background**: what you put in 3D stays in front of the photo,
    and what is behind the scan is hidden. You can zoom in and sharpen the photo.
-5. **Capture frame** (**Space**): saves the clay render, the depth map and where each person is.
+5. **Check the shot** (in the camera's panel): before making it realistic, shows the camera's view with a red circle at each problem:
+   figures floating or sunk, hands, elbows, knees, feet or the head inside a piece of furniture, the head cut at the top, a cut right at
+   the knees or the ankles, a figure half out at a side or with its head hidden behind something. Click a line to select that figure.
+6. **Capture frame** (**Space**): saves the clay render, the depth map and where each person is.
    For a shot with movement, capture the start, change the poses and capture the end.
+
+**Moving shot** (next to Storyboard): the clay set, animated.
+
+1. Capture a frame. Move the people and change their poses, move the camera if you like, and capture another.
+2. Press **Moving shot**, choose **From** and **To**, and the length (4.5 to 15 seconds). Whoever changes place walks there. To go round a
+   table, capture a frame half way too and mark it in **Passing by**.
+   With a figure that moves like a video, one frame is enough. For kicks, jumps and dancing, tick **Quick action**: it is filmed in slow
+   motion and the realistic step brings it back to normal speed (a shot of 5 seconds gives 2.5).
+   When you make it realistic, **What it follows** chooses between the volumes (wide shots) and the fine lines of the clay (close shots and
+   faces that talk: a depth map hardly shows the mouth). If the clay's hair or clothes show too much, lower **Follow the set**.
+3. **Preview** shows it at once. **Make the shot** gives two videos: the clay and its depth map.
+4. **Make it realistic with H3…**: MiniMax H3 follows that movement. Make the first frame realistic before: the video takes its look.
+   Try it first at 480p and in the fast mode.
+
+With a single frame, **To** also offers camera moves: come closer, go round, rise, turn…
 
 **A tour of the house**: a camera in each room, entering by its door, and a frame of each. Make the first one realistic with
 "The same for every room of the tour" and then send them all to Showrunner.
@@ -211,8 +241,15 @@ Open a frame and press **Make it realistic**.
 
 - **Model**: the one that makes the picture (Qwen Image 2.1, Qwen Image Edit 2511, H3-Image, P-H3-Image…).
 - **Reference pictures**: photos that show how each thing should look. Say whether each is a **person** (and which figure), the
-  **place**, an **object** or a **style**. With a photo of the real place, choose whether it takes only its light and look, or
-  its content too.
+  **place**, an **object**, a **style** (the whole look) or **only a part of the look**. With a photo of the real place, choose
+  whether it takes only its light and look, or its content too.
+  - **Only a part of the look**: mark what to take from it, one thing or several: the **light**, the **colours**, the **material** or
+    the **atmosphere** (time of day, weather, mist). For the material, write what it goes on (“the sofa”, “the floor”); left empty, it
+    goes where it matches.
+  - **Do not take**: what must not be copied from that photo (“the furniture”, “the sign”).
+  - It works best when each photo gives a different thing. If two give the light, you are told.
+  - “Texture + realism” uses them too (except photos of the place). “Object by object”, “Step by step” and “Ideogram” do not: there
+    each thing comes from its own picture, and the references look dimmed.
 - **Respect the positions**: a photo is drawn on the depth map first, so walls, furniture and people stay in place. Very good for
   close shots.
 - People with a **real photo** are drawn again from their photo, in the figure's pose.
@@ -226,6 +263,11 @@ On a realistic picture:
   If you look for "table" and three are found, **Give them all** gives each object its own.
 - **Sharpen and enlarge**: **Only sharpen this one** or **Only enlarge this one ×2/×4, faithful (WinkyUpscaler)**, which makes the
   picture bigger without inventing anything.
+- **Check it**: compares the realistic picture with the clay using SAM 3. A red box marks a figure missing or moved, a person who is
+  not in the set and a large object missing or changed.
+- **Fix only this**: paint with the brush over the part that is wrong (a little beyond it), write what is wrong or how it should
+  be («this hand has six fingers», «the painting is a seascape») and, if you like, add a photo of how it should look. Only that
+  part is redone; the rest of the picture stays the same and comes out as a new version, to compare with the slider.
 - **Retouch the face** (download LivePortrait first in **Models → Faces with sliders**): move the picture's own face with sliders.
   If there is more than one person, click the face you want. Turn the head a little, open or close the eyes, wink, move the brows
   and the gaze, open the mouth, smile, show the teeth or pout; the buttons (smile, surprised, eyes closed…) give a starting point.
@@ -233,6 +275,13 @@ On a realistic picture:
   Small turns look best; to turn the head a lot, turn the figure's head.
 - **Retouch in WanDini**: opens the picture in WanDini (WanGP 24) to turn an object in 3D or retouch it.
 - **Make another version**, compare versions with the slider, **Save this picture** or **Save every step**.
+
+### Draw it: anime, comic, watercolour
+
+The **Drawing** button of each frame (or **Draw it…** while you look at a version) draws it in another style: **anime**, **simple anime** (clean
+lines, flat colours), **comic**, **watercolour** or **3D cartoon**. It can start from the clay or from a finished realistic picture, which usually
+comes out better. The drawing is kept as one more version. From the second one on, choose an earlier drawing in **Same hand and characters as**,
+so that everyone is the same character in every shot. A **Moving shot** that begins on a drawing comes out drawn too.
 
 ### People who are not standing
 
@@ -254,7 +303,14 @@ The other models (Grog3D, MoGe-2, SAM 3, SAM 3D Body, Qwen…) are downloaded by
 ## 10. Showrunner and Deepy
 
 - Ask **Deepy** to lay out a set, add people, frame shots and return the realistic start and end pictures.
-- **Send** takes a realistic picture to a Showrunner shot as its start or end image.
+- **From Showrunner** (WanGP 24.10 or later): in **Cast**, every **place** card has an **Open in Previs 3D** button. The first time you
+  choose how to begin: a new set with its description, a new one from its pictures, or one you already have. After that, the button always
+  opens that place's set.
+- **The cast**: with nothing selected, the set's panel shows the people of the production. **Put in the set…** makes a figure be that
+  person, with the name, the photo and, if you like, the look in 3D. If you change the photo in Showrunner, press **↻**.
+- If the set is a place of the production, that place's picture gives the realistic picture its look. You can take it off the list.
+- **Send** (on each frame) takes the picture to a shot, as its start or end, or to a **place**'s card. "As its main picture" makes the
+  shots of that place use it. You can undo it in Showrunner. If the card or the shot is locked, you are told.
 - Previs can read Showrunner's 3D script and lay out its set.
 
 ## 11. If something fails
@@ -270,5 +326,5 @@ The other models (Grog3D, MoGe-2, SAM 3, SAM 3D Body, Qwen…) are downloaded by
 ## 12. Licences and credits
 
 Previs 3D is a personal, non-commercial project. Some WanGP models it uses (SAM 3D, ActionMesh and others) are for
-**non-commercial use** only. The human body comes from MakeHuman / MPFB2 (CC0, public domain). WinkyUpscaler 2 is Apache-2.0.
+**non-commercial use** only. The human body comes from MakeHuman / MPFB2 (CC0, public domain). WinkyUpscaler 2 and MediaPipe, Google's face reader, are Apache-2.0.
 The details of each model are in the [README](README.md).

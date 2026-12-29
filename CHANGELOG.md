@@ -1,5 +1,77 @@
 # Previs 3D: versions / versions
 
+## v316
+- **Dibuix: anime, còmic, aquarel·la.** Cada fotograma té el botó nou **Dibuix**, al costat de «Realista», amb cinc estils: anime, anime senzill (línia neta i colors plans), còmic, aquarel·la i dibuixos en 3D. Parteix del fang o d'una imatge realista ja feta, i manté la càmera, el lloc, les postures i les expressions.
+- **Els mateixos personatges a tots els plans.** A partir del segon dibuix, copia el traç, la cara, el cabell i la roba d'un dibuix anterior del plató.
+- **El pla en moviment també surt dibuixat** quan comença amb un dibuix. Si la primera imatge i l'última són d'estils diferents, t'avisa.
+
+## v315
+- **La cara d'un vídeo.** Tria una figura, **La cara d'un vídeo → Tria un vídeo…**, i copia les expressions, els llavis, els ulls, els parpelleigs i el cap de la persona del vídeo. Et pots gravar tu mateix fent l'escena. Es llegeix al navegador, sense ocupar WanGP, i el vídeo no s'envia enlloc.
+- Troba també cares petites dins la imatge i les segueix. Si hi ha més d'una persona, tries quina. Per als selfies en mirall hi ha una casella que canvia dreta i esquerra.
+- **La cara també**, a «Que es mogui com un vídeo»: cos i cara del mateix vídeo, sempre alhora, també si canvies la velocitat o el tros.
+- **Què segueix**, en fer realista un pla en moviment: els volums, com fins ara, o **les línies fines del fang**, per a primers plans i cares que parlen. Amb una cara d'un vídeo ja surt triat.
+- La figura agafa sola el cos de «Cara que es mou». Els personatges 3D fets amb fotos encara no poden moure la cara.
+
+## v314
+- **Que es mogui com un vídeo.** Tria una figura, **Que es mogui com un vídeo → Tria un vídeo…**, i la figura copia el que fa la persona del vídeo amb el seu propi cos: camina, balla, gira, salta. Els peus que toquen a terra s'hi queden clavats, i d'aquí surt quant avança. Serveix un vídeo del mòbil, de fins a 20 segons per lectura.
+- Després pots triar el tros bo, la velocitat, **Repeteix-lo** (per exemple, un sol cicle de caminar) i si **avança per terra** o es queda al lloc. Tot això es canvia sense tornar a llegir el vídeo.
+- Al **Pla en moviment**, amb un sol fotograma ja n'hi ha prou.
+- **Acció ràpida**: el pla es filma a càmera lenta i el pas realista el torna a la velocitat normal, perquè els braços i les cames ràpids surtin sencers.
+- Els fotogrames del mig («Passant per») ja no aturen el moviment.
+- El «Moviment d'un vídeo» d'abans continua igual i ara es diu **Un model 3D animat**.
+
+## v313
+- **El repartiment de Showrunner, al plató.** Quan el plató està unit a una producció, el panell del plató (sense res seleccionat) mostra el repartiment amb les fotos, i diu qui surt al pla triat. **Posa-la al plató…** fa una figura nova que és aquella persona, o diu que una figura que ja hi ha és ella. La figura n'agafa el nom, la descripció, el cos (home, dona o criatura) i la foto. Amb **Amb el seu aspecte en 3D**, el cos es pinta a partir de la foto. «Interpretat per», a l'inspector, fa el mateix.
+- Quan Deepy munta el plató, les figures que són algú del repartiment agafen la foto soles.
+- Si el plató és un **lloc** de la producció, la seva imatge entra sola a «Fes-lo realista» i dona la llum, els colors, els materials i l'ambient. On és cada cosa ho continua dient el plató.
+- **Asseure's bé.** En un seient fondo, com un sofà, les cames ja no queden ficades a dins. Un moble que és un sofà només pel nom també es reconeix com a seient. En triar la postura «Asseguda» al costat d'un seient, la figura s'hi asseu. Al «Pla en moviment», arriba fins davant del seient, es gira i s'asseu.
+
+## v312
+- **Pla en moviment.** El plató ja es pot animar. Captures un fotograma, canvies les persones de lloc i de postura (i la càmera, si vols), en captures un altre, i el botó nou **Pla en moviment** (al costat de Storyboard) fa el vídeo que va de l'un a l'altre. Qui canvia de lloc hi va **caminant** (o corrent, si va lluny en poc temps), es gira cap on va i, al final, agafa la postura del segon fotograma. **Passant per** hi afegeix fotogrames del camí, per exemple per voltar una taula.
+- Amb un sol fotograma pots moure només la càmera: acostar-se, allunyar-se, desplaçar-se, fer la volta, pujar o girar.
+- En surten dos vídeos de 4,5 a 15 segons, a 24 fotogrames: el de **fang** i el **mapa de profunditat**. Es poden baixar i fer servir com a guia en altres models.
+- **Fes-lo realista amb H3**: MiniMax H3 Pruned (20B, el lleuger) amb ControlNet-Union segueix el mapa de profunditat del plató, comença amb la imatge realista del primer fotograma i pot acabar amb la de l'últim. Ràpid (8 passos) o sencer (20), a 480p o 720p, amb so.
+
+## v311
+- **Showrunner, amb la seva API oficial per a plugins** (de deepbeepmeep, WanGP 24.10). A Showrunner, cada fitxa de **lloc** té el botó **Open in Previs 3D**: obre el plató d'aquell lloc o, la primera vegada, te'n deixa fer un amb la seva descripció, amb les seves imatges o amb un plató que ja tens.
+- **Envia** també pot portar un fotograma a la fitxa d'un lloc, com una imatge més o com la principal, a més de l'inici o el final d'un pla. Si està bloquejat, es veu el missatge de Showrunner.
+- Els llocs del repartiment ja no surten com a persones: a les imatges de referència entren com a **Lloc**.
+- **Les accions que crida Showrunner ja no obren cap feina de Deepy** (s'haurien quedat esperant que Showrunner acabés). La casa a partir de plànols i l'habitació a partir de fotos pregunten a l'inspector visual i tornen el resultat; la imatge realista també. Per muntar un plató amb paraules, l'agent rep les instruccions i l'escriu ell mateix. Acció nova: `make_models`.
+- Arreglat: l'acció `realistic` dels agents fallava sempre.
+- Amb un WanGP més antic, la connexió va com abans.
+
+## v310
+- **Estudi per a qualsevol objecte** (com l'Estudi de retrat). A l'inspector de cada moble, cotxe, paret o model 3D, «Obre l'estudi…» el mostra sol sobre un fons, amb les seves fotos i textures. **Tota l'habitació…** hi posa tot el que hi ha a la seva habitació, i, sense res seleccionat, **Tot el plató…** ho mostra tot (els escanejos no hi surten).
+- Vistes: de cara, ¾, costats, d'esquena, des de dalt i des de dalt en angle, sempre enquadrades a la mida de la cosa, d'una tassa a una casa. Format 16:9, 4:3, 1:1 o 4:5; tal com és, argila blanca o filferro. «El davant és un altre costat» el gira si el model mira cap a una altra banda, sense tocar el plató. A les habitacions i cases es treuen la teulada i els sostres.
+- **Fons transparent**, també a l'Estudi de retrat: el PNG surt retallat.
+- «Desa aquesta vista» o totes en un zip: 8 imatges, o 24 en totes les maneres.
+
+## v309
+- **Rols més fins per a les imatges de referència.** Una foto pot donar **només una part de l'aspecte**: la llum, els colors, el material o l'ambient (hora, temps, boira), una cosa o més d'una alhora. Amb el material dius on va («el sofà», «el terra»). El text diu al model que no n'agafi res més, i on és cada cosa ho continua dient la captura.
+- **No n'agafis**: a cada foto (menys les de persones) pots escriure què no n'ha de copiar («els mobles», «el rètol»). El que escrius en català es posa en anglès.
+- **«Textura + realisme» ja fa servir les referències.** Fins ara ignorava els objectes i els estils de la llista i només mirava les persones i «Estil de». Ara hi van totes, menys les fotos de lloc.
+- Avisa si dues fotos donen el mateix i si n'hi ha més de les que admet el model. Als mètodes que no fan servir les referències, es veuen apagades.
+- Arreglat: en anglès, el tipus de cada referència es veia com a «ref:person».
+
+## v308
+- **Corregeix només això** (a la imatge realista; idea de l'article: «un cercle vermell mal dibuixat i canvia només això»). Pintes amb un pinzell la part que està malament, escrius què hi falla o com ha de ser i, si vols, hi poses una foto de referència. Es torna a fer només la zona pintada amb Qwen (el model de repintar de la configuració) i s'enganxa a la imatge, de manera que la resta queda exactament igual. Surt com a versió nova i es pot comparar amb el lliscador. Hi ha pinzell de mida variable, goma i «Esborra-ho tot».
+
+## v307
+- **Comprova-la** (a la imatge realista; idea del «revisor independent»). Compara la imatge realista amb el fang: SAM 3 hi busca les persones (cadascuna per separat) i fins a sis objectes grans pel seu nom, i el mapa del fotograma diu on era cada figura i cada objecte. Marca amb un requadre vermell una figura que no hi és o s'ha mogut, una persona que no és al plató i un objecte gran que no hi és o ha canviat, i diu quantes persones hi ha a la imatge i quantes figures al plató.
+
+## v306
+- **Revisa el pla** (a l'inspector de la càmera). Abans de fer-lo realista, mostra la vista de la càmera amb un cercle vermell numerat a cada problema i la llista a sota: figures que suren o s'enfonsen (i quants cm), mans, colzes, genolls, peus o el cap ficats dins d'un moble, el cap tallat per dalt, un tall just als genolls o als turmells, una figura mig fora per un costat o amb el cap amagat darrere d'alguna cosa. Clicant una línia se selecciona la figura. No compta com a error una figura aixecada expressament («Enlaire») o nedant.
+
+## v305
+- **Storyboard en PDF** (idea de Storyboarder). Un botó «Storyboard» a la capçalera dels fotogrames baixa un PDF amb tots els fotogrames en fulls A4 apaïsats, en ordre i numerats: la imatge (realista amb el fang en un racó, només realista o només fang), el nom de la càmera, l'objectiu, l'alçada de la càmera, qui hi surt i les notes. 2, 3 o 4 plans per fila.
+- Les càmeres tenen un camp nou, **Notes per al storyboard**.
+
+## v304
+- **Cara que es mou en 3D: el cos de GNM** (Google, Apache 2.0). Amb «Cos realista», la casella nova «Cara que es mou» canvia el cos de MakeHuman pel de GNM, que té ulls (blanc, iris i nineta), dents, genives i llengua. Els botons d'**Expressió** (somriu, riu, sorpresa, ulls tancats, morrets…) li mouen la cara en 3D, al plató i a l'Estudi de retrat, amb les 68 expressions estàndard (OpenXR) de GNM passades al cos sencer. Agafa totes les postures, la roba, el cabell, l'edat i els lliscadors de pes i musculatura, com el cos de sempre: les formes de dona, home i edats s'han ajustat a les de MakeHuman.
+
+## v303
+- **Vídeo de gir més fiable** (idees de Mawari, MIT). Quan el model de vídeo accepta una imatge final, la volta sencera (d'una persona o d'un edifici) acaba exactament amb la mateixa foto amb què comença, de manera que el model ha de fer tota la volta. El prompt de la persona és ara d'«estàtua»: gira en un sol sentit, l'esquena sencera a mig vídeo, el cos rígid, els peus fixos, sense moure braços, cap, cabell ni roba. Abans de triar-ne les fotos, Previs revisa el vídeo: treu el tros final on ja no es mou res, troba on es tanca la volta, mira en quin sentit gira (i anomena bé els costats) i t'avisa si ha anat i tornat en lloc de fer la volta sencera.
+
 ## v302
 - **Retoca la cara** (LivePortrait, MIT). Sobre una imatge realista, el botó nou «Retoca la cara» mou la cara de la mateixa imatge amb lliscadors: cap (girar, amunt o avall, inclinar), ulls (oberts, ullet, celles, mirada horitzontal i vertical) i boca (oberta, somriure, dents, morrets, llavis, mandíbula). Els botons d'expressió (somriu, sorpresa, ulls tancats…) posen un punt de partida. Es veu en un moment, «Abans» la compara amb l'original i «Desa-la com a versió nova» la guarda. Amb diverses persones, cliques la cara. La pell, els ulls i les arrugues són els de la imatge.
 - **Models → Cares amb lliscadors**: un botó baixa LivePortrait (uns 500 MB) a la carpeta del plugin. El detector de cares (insightface) és només per a ús no comercial.

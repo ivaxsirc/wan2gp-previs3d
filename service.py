@@ -25,9 +25,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import bodypose
+from . import inline
+from . import motionclip
 from . import sceneobjects
 from . import difix as difix_module
 from . import weights as weights_module
+from .takes import Takes
 from .scenes import POSES, SHAPES, RevisionConflict, SceneStore, new_id
 
 DEFAULT_CONFIG = {
@@ -186,12 +189,17 @@ class Job:
         self.started, self.finished = time.time(), None
         self.handle = None  # what cancel() stops: a Deepy job or a WanGP task
         self.cancelled = False
+        self.phrases: list[str] = []  # v309: the user's own words inside this job's prompts, to put in English
+        self.caller: Any = None  # v311: the context of the agent's action that runs it (its progress, its stop)
 
     def update(self, text: str | None = None, progress: float | None = None) -> None:
         if text:
             self.text = text
         if progress is not None:
             self.progress = max(0.0, min(1.0, float(progress)))
+        if self.caller is not None:
+            self.cancelled = self.cancelled or bool(self.caller.cancelled())
+            self.caller.progress(done=int(self.progress * 100), total=100, text=str(self.text or ""))
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -560,6 +568,10 @@ def deepy_ask(client: Any, prompt: str, media: Any = None, *, dictate: bool | No
     """client.run, with the question dictated to the visual inspector (v217) when it is a look at pictures: those asked with LOOK_ONCE,
     or dictate=True. What the instructions added after LOOK_ONCE (the JSON alone, plain text) goes at the end of the question."""
     instructions = str(options.get("instructions") or "")
+    if isinstance(client, inline.InlineClient):  # v311: the question straight to the inspector
+        rest = instructions[len(LOOK_ONCE):] if instructions.startswith(LOOK_ONCE) else instructions
+        rest = rest.replace("Do not generate or edit any media.", "").strip()
+        return client.ask(prompt.strip() + (f"\n\n{rest}" if rest else ""), media)
     if dictate is None:
         dictate = bool(media) and instructions.startswith(LOOK_ONCE)
     if dictate and len(prompt) > DICTATE_MOST:  # v219: too long to be copied word for word (the house plan's question, 11 000 letters)
@@ -5132,6 +5144,20 @@ def normalized_cameras(path: Path) -> Path:
     target.write_text(json.dumps({"cameras": cameras}, indent=1), encoding="utf-8")
     return target
 
+# v316 (the user, after an anime studio: a set can end drawn too, not only photographed): how each style looks, for a picture, and how a
+# moving shot in it is called. No studio, series or artist is named: only what the drawing is like.
+DRAW_STYLES = {
+    "anime": ("a finished frame of a Japanese animated film: clean ink outlines, cel shading with one or two flat shadow tones, expressive eyes, hair drawn in clear locks, a painted background with soft light",
+              "An animated single take in Japanese anime style of {seconds} seconds, clean ink outlines, cel shading, a painted background, fluid hand-drawn motion."),
+    "anime_simple": ("a simple anime drawing: thin clean line art, flat colours without gradients, very little shading, simplified features and a plain, uncluttered background",
+                     "An animated single take in a simple flat anime style of {seconds} seconds, thin clean lines, flat colours, hardly any shading, fluid hand-drawn motion."),
+    "comic": ("a page-quality comic drawing: bold black ink lines of varying weight, spotted blacks, hatching in the shadows and a limited palette of flat colours",
+              "An animated single take in comic book style of {seconds} seconds, bold black ink lines, hatched shadows, flat colours."),
+    "watercolour": ("a hand-painted watercolour illustration: loose pencil lines, transparent washes that bleed softly, visible paper grain and light left as white paper",
+                    "An animated single take in watercolour style of {seconds} seconds, pencil lines, transparent washes, paper grain, gentle hand-painted motion."),
+    "cartoon3d": ("a frame of a 3D animated family film: rounded stylised characters with large expressive eyes, soft materials, warm cinematic global illumination",
+                  "A 3D animated film single take of {seconds} seconds, rounded stylised characters, soft materials, warm cinematic light."),
+}
 EXPRESSION_WORDS = {"smile": "a soft closed-mouth smile", "grin": "a broad smile showing the teeth", "laugh": "laughing, the mouth open",
                     "surprise": "surprised, the eyebrows raised and the mouth open", "pucker": "puckered lips", "frown": "frowning, the brows drawn together",
                     "sad": "a sad face, the corners of the mouth turned down", "angry": "an angry face", "squint": "squinting",
@@ -5142,6 +5168,49 @@ def expression_words(expression: Any) -> str:
     """v301: a figure's expression in words: one of the studio's (app.js EXPRESSIONS, the same words) or the user's own."""
     said = str(expression or "").strip().rstrip(".")
     return EXPRESSION_WORDS.get(said, "" if said == "rest" else said)
+
+
+def turn_check(frames: list, whole: bool = True) -> dict[str, Any]:
+    """v303 (Mawari's checks of a turntable video, MIT): the still tail at the end cut off; for a whole turn, its end where the first
+    picture comes back (the frame most like the first in the last 40%); the way it turns (the sideways motion of the first frames: +1 the
+    front going right in the picture, as a person turning to their left, −1 the other way); and a note when the turn went back on itself."""
+    import cv2
+    small = [cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (96, int(96 * frame.shape[0] / frame.shape[1]) or 1),
+                        interpolation=cv2.INTER_AREA).astype(np.float32) for frame in frames]
+    count = len(small)
+    moves = np.array([float(np.abs(small[i] - small[i - 1]).mean()) for i in range(1, count)])
+    end, notes = count - 1, []
+    if moves.size and moves.max() > 0:
+        still = max(0.6, 0.12 * float(np.median(moves)))
+        while end > count * 0.5 and moves[end - 1] < still:
+            end -= 1
+        if end < count - 1:
+            notes.append(f"the last {count - 1 - end} frames stood still and were left out")
+    if whole and end > 12:
+        differ = np.array([float(np.abs(small[i] - small[0]).mean()) for i in range(end + 1)])
+        start = int(end * 0.6)
+        back = start + int(np.argmin(differ[start:end + 1]))
+        if differ[back] < 0.6 * float(differ[int(end * 0.3):int(end * 0.7) + 1].max()):
+            if back < end:
+                notes.append(f"the turn closes at frame {back} of {end}")
+            end = back
+        # a whole turn shows one side at a quarter and the other at three quarters; a turn that goes and comes back shows the same one
+        quarter, three = small[int(end * 0.25)], small[int(end * 0.75)]
+        if float(np.abs(quarter - three).mean()) < 0.35 * float(np.abs(quarter - small[0]).mean() or 1):
+            notes.append("it seems to turn back halfway instead of going all the way round: the side views may repeat")
+    direction = 1
+    step = max(1, min(4, end // 20))
+    sums = []
+    for i in range(0, min(end - step, 6 * step) + 1, step):
+        flow = cv2.calcOpticalFlowFarneback(small[i], small[i + step], None, 0.5, 2, 9, 3, 5, 1.1, 0)
+        moving = np.abs(flow[..., 0]) > 0.05
+        if moving.any():
+            sums.append(float(flow[..., 0][moving].mean()))
+    if sums and np.median(sums) < 0:
+        direction = -1
+        if whole:
+            notes.append("it turns the other way: the side views are named for it")
+    return {"end": int(end), "direction": direction, "note": "; ".join(notes), "back_and_forth": any("turn back halfway" in note for note in notes)}
 
 
 def clothes_words(clothes: str, picture: int, tag: str) -> str:
@@ -5173,10 +5242,12 @@ class PrevisService:
         self.root = Path(root)
         self.models = use_models_folder(self.root / "models" / "plans")  # v153
         self.store = SceneStore(self.root)
+        self.takes = Takes(self.store, ffmpeg_executable)  # v312
         self.plugin = plugin
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
-        self._gpu = threading.Lock()  # one of our generations at a time: they share WanGP's queue anyway
+        self._face_model_lock = threading.Lock()
+        self._gpu = inline.Turn()  # one of our generations at a time: they share WanGP's queue anyway
 
     # Settings -------------------------------------------------------------------------------------------------------------------------------
 
@@ -5195,6 +5266,220 @@ class PrevisService:
                                       if key in DEFAULT_CONFIG and value is not None and (value != "" or key in ("realism_lora", "qwen21_loras", "polish_loras"))}}
         (self.root / "config.json").write_text(json.dumps(config, indent=1), encoding="utf-8")
         return config
+
+    # v308 (the article: «a screenshot and a badly drawn red circle … give me B with only that changed»): one area of a realistic picture,
+    # painted over by the user, redone with what the user says is wrong there (and, if given, a photo of how it should be); outside the
+    # painted area the picture stays pixel for pixel (Qwen, masked, then pasted inside the area). A new version, to compare with the slider.
+    def fix_region(self, scene_id: str, frame_id: str, version: int, mask: Path, text: str, reference: Path | None = None) -> dict[str, Any]:
+        from PIL import Image
+        frame = next((item for item in self.store.frames(scene_id) if item["id"] == frame_id), None)
+        if frame is None or not frame.get("realistic"):
+            raise ValueError("This frame has no realistic picture yet.")
+        if not str(text or "").strip():
+            raise ValueError("Say what is wrong there, or how it should be.")
+        versions = frame["realistic"]
+        picked = self.store.resolve(scene_id, versions[version if -len(versions) <= version < len(versions) else -1])
+        with Image.open(picked) as opened:
+            size = opened.size
+        with Image.open(mask) as opened:
+            area = np.asarray(opened.convert("L").resize(size, Image.NEAREST)) > 127
+        if area.sum() < 50:
+            raise ValueError("Paint over the part to redo first.")
+        folder = self.store.folder(scene_id) / "frames"
+        kept_ref = None
+        if reference is not None:
+            kept_ref = self.store.resolve(scene_id, self.store.keep_file(scene_id, reference, "plates", f"fix_{frame_id}"))
+        said = str(text).strip()
+
+        def work(job: Job):
+            english = self._english(job, said) or said
+            lines = ["Edit <image1> only inside its masked area. Everything outside the mask stays exactly as it is.",
+                     f"Inside the mask, change only this: {english.rstrip('.')}.",
+                     "The masked area blends seamlessly with the rest of the photo: the same light, perspective, colours and grain."]
+            refs = [str(picked)]
+            if kept_ref is not None:
+                refs.append(str(rgb_copy(kept_ref)))
+                lines.append("<image2> shows how it should look: take only that from it, not its background, light or framing.")
+            lines.append("Photorealistic, no text, no watermark.")
+            job.update(text=f"Redoing only the painted area: {said[:60]}", progress=0.05)
+            config = self.config()
+            model = str(config.get("repaint_model") or "qwen_image_21_turbo_7B")
+            out = self._repaint(job, scene_id, frame_id, picked, area, lines, refs, model, frame.get("aspect") or "16:9", 0.05, 0.95, f"before_fix_{uuid.uuid4().hex[:4]}",
+                                grow=0.006)
+            updated = self.store.add_realistic(scene_id, frame_id, out, f"Only the painted area redone: {said}")
+            return {"frame": frame_id, "picture": updated["realistic"][-1], "version": len(updated["realistic"]) - 1}
+
+        return self._start("realistic", scene_id, f"Fix only this: {said[:40]}", work)
+
+    # v307 (the article's «independent reviewer»): a realistic picture checked against its clay. The frame's id map says where each figure
+    # and each object is; SAM 3 finds the people (each apart) and the main objects in the realistic picture. A figure with no person where
+    # it stood is «missing or moved», a person where no figure stood is «extra», a large object not found where it was is «missing or
+    # changed». Each finding with its box (0..1 of the picture) to be drawn over it.
+    CHECK_SKIP = {"wall", "floor", "ceiling", "scan", "box", "column", "sphere", "cone", "stairs", "plane"}
+
+    def check_realistic(self, scene_id: str, frame_id: str, version: int = -1) -> dict[str, Any]:
+        frame = next((item for item in self.store.frames(scene_id) if item["id"] == frame_id), None)
+        if frame is None or not frame.get("realistic"):
+            raise ValueError("This frame has no realistic picture yet.")
+        if not frame.get("ids") or not frame.get("ids_legend"):
+            raise ValueError("This frame was captured before Previs kept where each object is: capture it again.")
+        versions = frame["realistic"]
+        picked = versions[version if -len(versions) <= version < len(versions) else -1]
+        scene = self.store.get(scene_id)
+        objects = {item.get("id"): item for item in (frame.get("snapshot") or {}).get("objects") or scene.get("objects") or []}
+
+        def work(job: Job):
+            import cv2
+            from PIL import Image
+            try:
+                from shared import magic_mask
+                from shared.utils.download import process_files_def_if_needed
+            except ImportError as error:
+                raise RuntimeError("This needs WanGP's Magic Mask: update WanGP (version 24 or later).") from error
+            with Image.open(self.store.resolve(scene_id, picked)) as opened:
+                picture = opened.convert("RGB")
+            picture.thumbnail((1280, 1280))
+            rgb = np.asarray(picture)
+            height, width = rgb.shape[:2]
+            ids = cv2.imread(str(self.store.resolve(scene_id, frame["ids"])), cv2.IMREAD_COLOR)[:, :, ::-1]
+            ids = cv2.resize(ids, (width, height), interpolation=cv2.INTER_NEAREST)
+            regions = {}
+            for entry in frame["ids_legend"]:
+                region = np.all(ids == np.array(entry["color"], np.uint8), axis=2)
+                if region.mean() > 0.002:
+                    regions[entry["id"]] = region
+            box = lambda mask: (lambda ys, xs: [round(float(xs.min()) / width, 3), round(float(ys.min()) / height, 3),
+                                                round(float(xs.max() + 1) / width, 3), round(float(ys.max() + 1) / height, 3)])(*np.nonzero(mask))
+            palette = [(number, 0, 0) for number in range(1, 101)]
+            issues = []
+            with self._gpu:
+                job.update(text="SAM 3 looks for the people (the first time it downloads it)", progress=0.1)
+                process_files_def_if_needed(magic_mask.query_download_def())
+                labels = np.asarray(magic_mask.generate_keyword_masks(rgb[None], ["person"], colorize_objects=True, color_palette=palette)[0, :, :, 0])
+                people = [labels == number for number in np.unique(labels) if number]
+                people = [mask for mask in people if mask.mean() > 0.002]
+                figures = [key for key in regions if objects.get(key, {}).get("type") == "figure"]
+                anyone = np.any(people, axis=0) if people else np.zeros((height, width), bool)
+                matched = set()
+                for key in figures:
+                    region = regions[key]
+                    covered = (region & anyone).sum() / region.sum()
+                    name = objects[key].get("name") or "Figure"
+                    if covered < 0.25:
+                        issues.append({"kind": "missing_person", "name": name, "box": box(region)})
+                        continue
+                    overlaps = [(region & person).sum() for person in people]
+                    matched.add(int(np.argmax(overlaps)))
+                every_figure = np.any([regions[key] for key in figures], axis=0) if figures else np.zeros((height, width), bool)
+                for number, person in enumerate(people):
+                    if number not in matched and (person & every_figure).sum() / person.sum() < 0.2:
+                        issues.append({"kind": "extra_person", "name": "", "box": box(person)})
+                # the largest named objects, looked for by their name (at most 6: one SAM 3 search each)
+                things = sorted((key for key in regions if key not in figures and objects.get(key, {}).get("type") not in self.CHECK_SKIP
+                                 and objects.get(key, {}).get("name")), key=lambda key: -regions[key].sum())[:6]
+                for index, key in enumerate(things):
+                    if job.cancelled:
+                        raise RuntimeError("Cancelled.")
+                    name = objects[key]["name"]
+                    words = self._sam_words(job, re.sub(r"\s*\d+$", "", name)) or [name]
+                    job.update(text=f"SAM 3 looks for «{name}»", progress=0.3 + 0.6 * index / max(1, len(things)))
+                    found = np.zeros((height, width), bool)
+                    for word in words[:2]:
+                        found |= np.asarray(magic_mask.generate_keyword_masks(rgb[None], [word], colorize_objects=True, color_palette=palette)[0, :, :, 0]) > 0
+                    region = regions[key]
+                    if (region & found).sum() / region.sum() < 0.15:
+                        issues.append({"kind": "missing_object", "name": name, "box": box(region)})
+            return {"frame": frame_id, "picture": picked, "issues": issues, "people": len(people), "figures": len(figures)}
+
+        return self._start("check", scene_id, "Check the realistic picture", work)
+
+    # v305 (Storyboarder's idea, from the article the user shared): every frame of the set on A4 pages, numbered, with its picture (the
+    # latest realistic one, the clay, or the realistic with the clay in a corner), the shot's name, lens, camera height, who is in it and
+    # the camera's notes: the sheet a film crew passes round.
+    def storyboard(self, scene_id: str, which: str = "both", columns: int = 3, frames: list[str] | None = None) -> Path:
+        from PIL import Image, ImageDraw, ImageFont
+        scene = self.store.get(scene_id)
+        chosen = [frame for frame in self.store.frames(scene_id) if not frames or frame["id"] in frames]
+        if not chosen:
+            raise ValueError("This set has no frames yet: capture some first.")
+        columns = max(1, min(4, int(columns or 3)))
+        page_w, page_h, margin = 1754, 1240, 60  # A4 landscape at 150 dpi
+        def font(size: int, bold: bool = False):
+            for name in (("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"), ("arialbd.ttf" if bold else "arial.ttf"), "segoeui.ttf"):
+                try:
+                    return ImageFont.truetype(name, size)
+                except OSError:
+                    continue
+            try:
+                return ImageFont.load_default(size)
+            except TypeError:
+                return ImageFont.load_default()
+        title_font, head_font, text_font = font(34, True), font(22, True), font(18)
+        aspect = [float(v) for v in str(scene.get("aspect") or "16:9").split(":")][:2] if ":" in str(scene.get("aspect") or "") else [16.0, 9.0]
+        cell_w = (page_w - 2 * margin - (columns - 1) * 30) // columns
+        image_h = int(cell_w * aspect[1] / aspect[0])
+        cell_h = image_h + 118
+        rows = max(1, (page_h - margin - 90 - margin) // (cell_h + 24))
+        per_page = rows * columns
+        objects = {item.get("id"): item for item in scene.get("objects") or []}
+        cameras = {item.get("id"): item for item in scene.get("cameras") or []}
+        def picture(frame: dict) -> Image.Image:
+            clay = Image.open(self.store.resolve(scene_id, frame["clay"])).convert("RGB")
+            real = frame.get("realistic") or []
+            if which == "clay" or not real:
+                return clay
+            shown = Image.open(self.store.resolve(scene_id, real[-1])).convert("RGB")
+            if which == "both":
+                inset = clay.resize((shown.width // 4, max(1, shown.height // 4)))
+                framed = Image.new("RGB", (inset.width + 6, inset.height + 6), (255, 255, 255))
+                framed.paste(inset, (3, 3))
+                shown.paste(framed, (shown.width - framed.width - 12, 12))
+            return shown
+        def wrap(draw, text: str, width: int, face) -> list[str]:
+            lines, line = [], ""
+            for word in text.split():
+                trial = f"{line} {word}".strip()
+                if draw.textlength(trial, font=face) <= width:
+                    line = trial
+                else:
+                    if line:
+                        lines.append(line)
+                    line = word
+            return lines + ([line] if line else [])
+        pages = []
+        for start in range(0, len(chosen), per_page):
+            page = Image.new("RGB", (page_w, page_h), (255, 255, 255))
+            draw = ImageDraw.Draw(page)
+            draw.text((margin, margin - 10), str(scene.get("title") or "Previs 3D"), fill=(20, 20, 20), font=title_font)
+            info = f"{time.strftime('%Y-%m-%d')}  ·  {start // per_page + 1}/{(len(chosen) + per_page - 1) // per_page}"
+            draw.text((page_w - margin - draw.textlength(info, font=text_font), margin), info, fill=(90, 90, 90), font=text_font)
+            for slot, frame in enumerate(chosen[start:start + per_page]):
+                number = start + slot + 1
+                x = margin + (slot % columns) * (cell_w + 30)
+                y = margin + 70 + (slot // columns) * (cell_h + 24)
+                shown = picture(frame)
+                shown.thumbnail((cell_w, image_h))
+                page.paste(shown, (x + (cell_w - shown.width) // 2, y + (image_h - shown.height) // 2))
+                draw.rectangle([x, y, x + cell_w, y + image_h], outline=(60, 60, 60), width=2)
+                camera = {**(frame.get("camera_data") or {}), **cameras.get(frame.get("camera"), {})}  # the camera's notes as they are now
+                head = f"{number}  ·  {camera.get('name') or frame.get('camera_name') or frame.get('label') or ''}".strip(" ·")
+                draw.text((x, y + image_h + 8), head, fill=(15, 15, 15), font=head_font)
+                position = camera.get("position") or [0, 0, 0]
+                facts = [f"{float(camera.get('lens') or 35):g} mm", f"cam {float(position[1]):.2f} m" if len(position) > 1 else ""]
+                people = [objects.get(entry.get("id"), {}).get("name") or entry.get("name") or "" for entry in frame.get("figures") or [] if entry.get("visible", True)]
+                if people:
+                    facts.append(", ".join(name for name in people if name)[:80])
+                draw.text((x, y + image_h + 38), "  ·  ".join(fact for fact in facts if fact), fill=(70, 70, 70), font=text_font)
+                notes = "" if str(camera.get("notes") or "").startswith("Where ") else str(camera.get("notes") or "")  # not Previs's own place notes
+                for row, line in enumerate(wrap(draw, notes, cell_w, text_font)[:2]):
+                    draw.text((x, y + image_h + 64 + row * 24), line, fill=(40, 40, 40), font=text_font)
+            pages.append(page)
+        folder = self.store.folder(scene_id) / "exports"
+        folder.mkdir(exist_ok=True)
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", str(scene.get("title") or "previs")).strip("_") or "previs"
+        out = folder / f"{name}_storyboard.pdf"
+        pages[0].save(out, "PDF", resolution=150, save_all=True, append_images=pages[1:])
+        return out
 
     # v300: the poses the user keeps (poses.json next to config.json): a name, a pose of the list, its joints and its lift
     def my_poses(self) -> list[dict[str, Any]]:
@@ -5225,7 +5510,7 @@ class PrevisService:
 
     def status(self) -> dict[str, Any]:
         try:
-            client = self.plugin.deepy
+            client = self.deepy
             reason, kind = client.unavailable_reason, client.deepy_type
         except RuntimeError as error:  # before the web UI has started
             reason, kind = str(error), None
@@ -5233,6 +5518,120 @@ class PrevisService:
                 "difix": difix_module.installed(self.root / "models" / "difix"),
                 "plan_models": weights_module.status(self.models, _has_ultralytics()),
                 "recon_models": [{"id": key, **value} for key, value in RECON_MODELS.items()]}
+
+    # A moving shot made realistic (v312) ----------------------------------------------------------------------------------------------------
+
+    # H3 with the ControlNet-Union branch (WanGP): it follows a control video. The pruned 20B is the light one. Its depth map comes from the set
+    # itself, exact, so it goes "as is" (V): WanGP estimates nothing. A model made for grey boxes can come in here later (PixRenderer).
+    FILM_MODELS = ("minimax_h3_control_pruned", "minimax_h3_control")
+    FILM_FAST = {"activated_loras": ["https://huggingface.co/DeepBeepMeep/MiniMax-H3/resolve/main/loras/minimax_h3_dmad_8step_full_critic_lora_bf16.safetensors"],
+                 "loras_multipliers": "1.0", "sample_solver": "dmad_renoise", "num_inference_steps": 8}  # WanGP's profile «DMAD 8 Steps», the closest to the control's motion
+    FILM_FULL = {"activated_loras": [], "loras_multipliers": "", "sample_solver": "euler", "num_inference_steps": 20}
+
+    def film(self, scene_id: str, take_id: str, options: dict[str, Any]) -> dict[str, Any]:
+        """The realistic video of a moving shot: H3 follows its depth map, from the realistic picture of its first frame (and to the one of its
+        last). options: text (what happens), sound, first / last (pictures of the set), strength, quality "fast" | "full", size "480p" | "720p"."""
+        take = self.takes.read(scene_id, take_id)
+        if not take.get("depth"):
+            raise ValueError("This moving shot has no depth map: make it again.")
+        if take["count"] < 107:
+            raise ValueError("H3 makes shots of 4.5 seconds or more: make this one longer.")
+        pictures = {}
+        for key in ("first", "last"):
+            if options.get(key):
+                pictures[key] = self.store.resolve(scene_id, str(options[key]))
+                if not pictures[key].is_file():
+                    raise ValueError("That picture is no longer in the set.")
+        model = next((name for name in self.FILM_MODELS if self._has_model(name) is not False), None)
+        if model is None:
+            raise ValueError("This WanGP has no MiniMax H3 ControlNet-Union yet: update WanGP, then restart it.")
+        size = "1280x720" if str(options.get("size")) == "720p" else "832x480"
+        strength = max(0.2, min(1.5, float(options.get("strength") or 1.0)))
+        fast = str(options.get("quality") or "fast") != "full"
+
+        # v315: a depth map hardly shows a mouth moving; the fine lines of the clay do (WanGP finds them: «Transfer Canny Edges»)
+        lines = options.get("follow") == "lines" and bool(take.get("clay"))
+        style = str(options.get("style") or "") if str(options.get("style") or "") in DRAW_STYLES else ""  # v316: a drawn shot
+
+        def work(job: Job):
+            words = lambda key: re.sub(r"\s+", " ", str(options.get(key) or "")).strip()[:1500]
+            text = self._english(job, words("text")).rstrip(". ")
+            sound = self._english(job, words("sound")).rstrip(". ")
+            seconds = f"{take['count'] / take['fps']:.0f}"
+            opening = DRAW_STYLES[style][1].format(seconds=seconds) if style else f"A photorealistic cinematic single take of {seconds} seconds, real materials, real light and shadows."
+            prompt = (f"integrated_multimodal_description: [Shot 1] {opening}{' Everything moves in slow motion.' if float(take.get('slow') or 1) > 1 else ''}"
+                      + (f" {text}." if text else "") + f" {take.get('camera') or ''}".rstrip()
+                      + f"\noverall_soundscape: {sound or 'The natural sound of the place'}.\nnon_diegetic_music: None.")
+            settings = {"model_type": model, "prompt": prompt, "resolution": size, "video_length": take["count"], "video_guide": str(self.store.resolve(scene_id, take["clay" if lines else "depth"])),
+                        "video_prompt_type": "EV" if lines else "V", "control_net_weight": strength, "audio_prompt_type": "", "guidance_scale": 1.0, "guidance_phases": 1, "flow_shift": 12.0,
+                        "custom_sigmas": "", **(self.FILM_FAST if fast else self.FILM_FULL)}
+            if pictures:
+                settings["image_prompt_type"] = "".join(letter for letter, key in (("S", "first"), ("E", "last")) if key in pictures)
+                for key, name in (("first", "image_start"), ("last", "image_end")):
+                    if key in pictures:
+                        settings[name] = str(rgb_copy(pictures[key]))
+            job.update(text=f"Filming the shot ({size}, {take['count']} frames)", progress=0.02)
+            files = self._generate(job, settings, 0.02, 0.98)
+            video = next((path for path in files if path.suffix.lower() in (".mp4", ".webm", ".mov", ".mkv")), None)
+            if video is None:
+                raise RuntimeError("The video model gave no video.")
+            slow = float(take.get("slow") or 1)
+            if slow > 1:  # v314: filmed in slow motion so that quick limbs stay whole; brought to its speed here
+                job.update(text="Bringing the shot to its real speed")
+                quick = video.with_name(f"{video.stem}_x{slow:g}.mp4")
+                sound = ["-filter:a", f"atempo={slow:g}"] if slow <= 2 else ["-an"]
+                done = subprocess.run([ffmpeg_executable(), "-v", "error", "-y", "-i", str(video), "-filter:v", f"setpts=PTS/{slow:g}", "-r", str(take["fps"]), *sound, "-c:v", "libx264", "-crf", "14",
+                                       "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(quick)], capture_output=True, text=True, timeout=600)
+                if done.returncode == 0:
+                    video = quick
+                else:
+                    print(f"[Previs 3D] The shot stays in slow motion: {done.stderr.strip()[-200:]}")
+            made = self.takes.add_video(scene_id, take_id, video, {"model": model, "size": size, "quality": "fast" if fast else "full", "strength": strength, "prompt": prompt})
+            return {"take": take_id, "video": made["videos"][-1]["path"]}
+
+        return self._start("film", scene_id, f"Moving shot: {take['label']}", work)
+
+    # Showrunner (v311, WanGP 24.10): its API for plugins ------------------------------------------------------------------------------------
+
+    def showrunner(self) -> Any:
+        """Showrunner's API, or None (disabled, or a WanGP older than it)."""
+        ask = getattr(self.plugin, "app_api", None)
+        try:
+            return ask("showrunner") if callable(ask) else None
+        except Exception as error:
+            print(f"[Previs 3D] Showrunner's API did not answer: {error}")
+            return None
+
+    def _showrunner(self) -> Any:
+        api = self.showrunner()
+        if api is None:
+            raise ValueError("Showrunner is not available in this WanGP.")
+        return api
+
+    def showrunner_production(self, production: str) -> dict[str, Any]:
+        """A production for the page: as Showrunner gives it, without the files' real paths (the page asks for each picture by its card or shot)."""
+        found = self._showrunner().production(production)
+        cast = [{key: card.get(key) for key in ("id", "name", "role", "place", "description", "locked")}
+                | {"master": f"card:{card['id']}:0" if card.get("picture") else "", "pictures": len(card.get("pictures") or [])} for card in found.get("cast") or []]
+        shots = [{key: shot.get(key) for key in ("id", "title", "description", "cast", "duration_s", "locked")}
+                 | {"intent": shot.get("description") or "", "start": bool(shot.get("start_picture")), "end": bool(shot.get("end_picture"))} for shot in found.get("shots") or []]
+        return {"id": found["id"], "title": found.get("title") or "", "kind": found.get("kind") or "", "size": found.get("size") or "", "cast": cast, "shots": shots}
+
+    def showrunner_pictures(self, production: str, card: str) -> list[Path]:
+        """A card's pictures, the one its shots use first."""
+        found = next((entry for entry in self._showrunner().production(production).get("cast") or [] if entry["id"] == card), None)
+        if found is None:
+            raise ValueError("That card is no longer in the production.")
+        paths = list(dict.fromkeys(str(path) for path in [found.get("picture"), *(found.get("pictures") or [])] if path))
+        return [Path(path) for path in paths if Path(path).is_file()]
+
+    def showrunner_send(self, production: str, scene_id: str, path: str, card: str = "", shot: str = "", at: str = "start", main: bool = False) -> None:
+        """A picture of a set into the production, when the user asks for it: to a cast card or to a shot (its start or its end)."""
+        picture = self.store.resolve(scene_id, path)
+        try:
+            self._showrunner().send_picture(production, picture, card=card or None, shot=shot or None, at=at, main=main)
+        except OSError as error:
+            raise ValueError(f"The picture could not be read: {error}") from error
 
     # Jobs -----------------------------------------------------------------------------------------------------------------------------------
 
@@ -5255,6 +5654,11 @@ class PrevisService:
         job.cancel()
         return job.describe()
 
+    @property
+    def deepy(self) -> Any:
+        """The plugin's Deepy client; inside an agent's action, its stand-in (inline.py): the visual inspector and the caller's own queue."""
+        return inline.client() or self.plugin.deepy
+
     def _start(self, kind: str, scene_id: str, label: str, work: Callable[[Job], Any]) -> dict[str, Any]:
         self.store.folder(scene_id)  # refuses an unknown scene before anything starts
         job = Job(kind, scene_id, label)
@@ -5268,25 +5672,44 @@ class PrevisService:
                 job.status = "cancelled" if job.cancelled else "done"
                 job.update(text="Cancelled" if job.cancelled else "Done", progress=1.0)
             except Exception as error:  # reported on the job: the page shows it where the user started the request
+                job.cancelled = job.cancelled or bool(job.caller is not None and job.caller.cancelled())  # v311: the agent stopped
                 job.status, job.error = ("cancelled", "") if job.cancelled else ("error", str(error) or error.__class__.__name__)
                 if not job.cancelled:
                     traceback.print_exc()
             finally:
                 job.finished, job.handle = time.time(), None
 
+        caller = inline.client()
+        if caller is not None:  # v311: an agent's action does it itself, on its own thread, and gives the result
+            job.caller = caller.ctx
+            run()
+            return job.describe()
         threading.Thread(target=run, name=f"previs3d-{kind}", daemon=True).start()
         return job.describe()
 
     # WanGP generation -----------------------------------------------------------------------------------------------------------------------
 
     def _workspace(self) -> str:
-        return self.plugin.deepy.ensure_workspace("Previs 3D", self.root / "gallery")
+        return self.deepy.ensure_workspace("Previs 3D", self.root / "gallery")
+
+    def _takes_end_frame(self, model_type: str) -> bool:
+        """v303: whether a WanGP video model takes an end picture (its image_prompt_types_allowed has E); False when it cannot say."""
+        try:
+            session = self.deepy.web_session(self._workspace())
+            lookup = getattr(session, "get_model_def", None)
+            definition = lookup(model_type) if lookup else None
+        except Exception:
+            return False
+        if definition is None:
+            return False
+        allowed = definition.get("image_prompt_types_allowed", "") if isinstance(definition, dict) else getattr(definition, "image_prompt_types_allowed", "")
+        return "E" in str(allowed or "")
 
     def _has_model(self, model_type: str) -> bool | None:
         """Whether this WanGP knows a model type (v60): True, False, or None when it cannot say (an older session without the call).
         Ideogram 4.6 came to WanGP in December 2026: on an older WanGP the job would make the structure photo and then fail."""
         try:
-            session = self.plugin.deepy.web_session(self._workspace())
+            session = self.deepy.web_session(self._workspace())
             lookup = getattr(session, "get_model_def", None)
             return None if lookup is None else lookup(model_type) is not None
         except Exception:
@@ -5300,6 +5723,31 @@ class PrevisService:
             if english and english != part:
                 text = text.replace(part, english if english.endswith((".", "!", "?")) else english + ".")
         return text
+
+    def _phrases_in_english(self, job: Job, prompt: str) -> str:
+        """v309: what the user wrote for a reference picture (what it is, what its material goes on, what not to take) put into English
+        where the prompt has it, as whole words only."""
+        for said in sorted(job.phrases, key=len, reverse=True):
+            pattern = re.compile(rf"(?<!\w){re.escape(said)}(?!\w)")
+            if pattern.search(prompt):
+                english = self._english(job, said).strip().rstrip(".")
+                if english and english != said:
+                    prompt = pattern.sub(lambda _: english, prompt)
+        return re.sub(r"\b([Tt]he) (?:the|an?) ", r"\1 ", prompt)  # «The» + «the red motorbike»
+
+    def _look_refs(self, scene_id: str, frame_id: str, looks: list[tuple[Path, str]], first: int, tag: str) -> tuple[list[str], list[str]]:
+        """v309, Texture + realism: the reference pictures and their sentences, numbered from `first`. tag: "<image{n}>" or "<Picture {n}>"."""
+        from PIL import Image, ImageOps
+        refs, lines = [], []
+        for number, (path, text) in enumerate(looks, first):
+            with Image.open(path) as opened:
+                look = ImageOps.exif_transpose(opened).convert("RGB")
+            look.thumbnail((1536, 1536))
+            kept = self.store.folder(scene_id) / "frames" / f"{frame_id}_ref_{uuid.uuid4().hex[:6]}.png"
+            look.save(kept)
+            refs.append(str(kept))
+            lines.append(text.replace("<ref>", tag.format(n=number)).replace("<base>", tag.format(n=1)))
+        return refs, lines
 
     def _clothes_in_english(self, job: Job, prompt: str) -> str:
         """v299: the clothes written for a figure («un biquini vermell») inside an English prompt are too few words to be found as Catalan:
@@ -5324,12 +5772,14 @@ class PrevisService:
     def _generate(self, job: Job, settings: dict[str, Any], low: float = 0.0, high: float = 1.0) -> list[Path]:
         if job.cancelled:
             raise RuntimeError("Cancelled.")
+        if settings.get("prompt") and job.phrases:
+            settings = {**settings, "prompt": self._phrases_in_english(job, str(settings["prompt"]))}
         if settings.get("prompt") and foreign_parts(settings["prompt"]):
             settings = {**settings, "prompt": self._english_parts(job, str(settings["prompt"]))}
         if settings.get("prompt"):
             settings = {**settings, "prompt": self._clothes_in_english(job, str(settings["prompt"]))}
         with self._gpu:
-            session = self.plugin.deepy.web_session(self._workspace())
+            session = self.deepy.web_session(self._workspace())
             task = session.submit_task({key: value for key, value in settings.items() if value is not None}, callbacks=_TaskProgress(job, low, high))
             job.handle = task
             result = task.result()
@@ -5352,7 +5802,7 @@ class PrevisService:
             raise RuntimeError("Cancelled.")
         parameters = dict(TEXTURERS[texturer])
         with self._gpu:
-            session = self.plugin.deepy.web_session(self._workspace())
+            session = self.deepy.web_session(self._workspace())
             if hasattr(session, "submit_media_postprocessing"):
                 task = session.submit_media_postprocessing(str(mesh), temporal_upsampling=texturer, temporal_postprocessing_parameters=parameters,
                                                            postprocessing_reference_images=[str(picture)], callbacks=_TaskProgress(job, low, high))
@@ -5381,7 +5831,7 @@ class PrevisService:
         method = f"kandinsky_imagesr_flash*{factor if factor in (1, 2, 4) else 1}"  # v287: ×2 and ×4 too (a background looked at closer)
         parameters = {"creativity": int(max(0, min(8, creativity)))}
         with self._gpu:
-            session = self.plugin.deepy.web_session(self._workspace())
+            session = self.deepy.web_session(self._workspace())
             if hasattr(session, "submit_media_postprocessing"):
                 task = session.submit_media_postprocessing(str(picture), spatial_upsampling=method, spatial_postprocessing_parameters=parameters,
                                                            callbacks=_TaskProgress(job, low, high), image_mode=1)  # a picture, not a video
@@ -5487,7 +5937,7 @@ class PrevisService:
                 + (f" ({ {'man': 'a man', 'woman': 'a woman', 'child': 'a child'}[entry['body']] })" if entry.get("body") else "") for entry in own)]))
 
         def work(job: Job):
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             scene = self.store.get(scene_id)
@@ -5699,9 +6149,14 @@ class PrevisService:
         if not known and any(self._has_model(name) is False for name in self.TURNAROUND_MODELS):
             raise RuntimeError("This WanGP has no MiniMax H3 video model: update WanGP, or write the model's name in Models → «Turnaround video model».")
         return known[0] if known else self.TURNAROUND_MODELS[0]
-    TURNAROUND_PROMPT = ("The person of <Picture 1>, the same face, hair, body and clothes, stands on the spot in the middle of the frame and "
-                         "slowly turns round once to their left, at an even speed, a whole turn, until facing the camera again: the front, "
-                         "their right side, their back, their left side, the front. The camera does not move at all: no orbit, no zoom, no pan. "
+    # v303 (Mawari's «statue lock», MIT): one way only, the back seen whole at the half, the body rigid as a statue, the feet fixed
+    TURNAROUND_PROMPT = ("The person of <Picture 1>, the same face, hair, body and clothes, stands on the spot in the middle of the frame, "
+                         "completely still and rigid like a statue on a turntable, and the turntable turns them round once, slowly, at an "
+                         "even speed, in one single direction, to their left: the front, their right side, their whole back at the half of the "
+                         "video (the back of the head and of the clothes facing the camera), their left side, and on in the same direction "
+                         "until facing the camera again exactly as at the start. Never stopping, never turning back, never swinging. No body "
+                         "movement at all: no steps, the feet fixed to the turntable, the legs, arms, hands and head still, no blinking, the "
+                         "hair and clothes not moving. The camera does not move at all: no orbit, no zoom, no pan. "
                          "The whole body always in the frame, from the head to the feet, the feet on the floor, standing straight, the arms a "
                          "little away from the body. A plain light grey studio background, soft even light, no shadows on the wall. Silent.")
 
@@ -5715,7 +6170,8 @@ class PrevisService:
         "full": ("The building of <Picture 1>, exactly as it is: the same shape, storeys, walls, windows, doors, materials and colours, the same "
                  "garden around it. The camera starts at exactly the view of <Picture 1> and orbits slowly once all the way round the building "
                  "at the same distance and height, always looking at its middle, the whole building always in the frame, the sides and the back "
-                 "of the house built in the same style as its front, until it is back at the start. Even speed, no zoom, no cuts, no people, "
+                 "of the house built in the same style as its front, in one single direction, never turning back, until it is back exactly "
+                 "at the start. Even speed, no zoom, no cuts, no people, "
                  "nothing in the scene moves, clear daylight. Silent."),
     }
 
@@ -5808,10 +6264,17 @@ class PrevisService:
                 settings.update({"num_inference_steps": 8, "guidance_scale": 1.0})
             else:
                 settings["num_inference_steps"] = 20
+            whole = not building or kind == "full"
+            ends = whole and self._takes_end_frame(model)  # v303 (Mawari): a whole turn ends on its first picture, when the model can
             if any(word in model for word in ("fl2v", "i2v")):  # a first-frame model: the photo is where it starts
-                settings.update({"image_start": str(rgb_copy(source)), "image_prompt_type": "S"})
+                settings.update({"image_start": str(rgb_copy(source)), "image_prompt_type": "SE" if ends else "S"})
             else:  # a reference model (Ref2VA): the photo as the person to keep
                 settings.update({"image_refs": [str(rgb_copy(source))], "video_prompt_type": "KI"})
+                if ends:
+                    settings.update({"image_end": str(rgb_copy(source)), "image_prompt_type": "E"})
+            if ends:
+                settings["image_end"] = str(rgb_copy(source))
+                print(f"[Previs 3D] Turnaround: {model} ends on the photo too (a closed turn)")
             job.update(text=(f"The camera round the building ({names.get(model, model)}, {size}, {settings['video_length']} frames)" if building
                              else f"Turning the person round on the spot ({names.get(model, model)}, {size}, 124 frames)"), progress=0.03)
             files = self._generate(job, settings, 0.03, 0.9)
@@ -5829,19 +6292,28 @@ class PrevisService:
             capture.release()
             if len(frames) < 8:
                 raise RuntimeError("The turnaround video has too few frames.")
+            # v303 (Mawari): the still tail cut off, the turn's end found where the first picture comes back, its direction measured
+            turn = turn_check(frames, whole)
+            note = turn["note"]
+            if note:
+                print(f"[Previs 3D] Turnaround: {note}")
+            frames = frames[:turn["end"] + 1]
             if building:  # the video goes to Scan a place, or the frames picked from it (v275: as many as asked, no repeats)
                 views = self._spread_frames(scene_id, frames, int(count or 8), photo.stem)
                 self.orbit_keep(scene_id, kept_video, views)  # v277: found again when Scan a place opens, even if it was closed meanwhile
-                return {"video": kept_video, "views": views, "model": model, "kind": kind}
+                return {"video": kept_video, "views": views, "model": model, "kind": kind, "note": note, "back_and_forth": turn["back_and_forth"]}
             # a whole turn over the video: front, right side, back, left side a quarter apart (the last frame is the front again)
             span = len(frames) - 1
             views = []
-            for index, name in enumerate(("front", "right", "back", "left")):
+            sides = ("front", "right", "back", "left") if turn["direction"] >= 0 else ("front", "left", "back", "right")  # v303: as it turned
+            order = {name: number for number, name in enumerate(sides)}
+            for name in ("front", "right", "back", "left"):
+                index = order[name]
                 frame = frames[min(span, round(index * span / 4))]
                 path = self.store.folder(scene_id) / "plates" / f"turn_{object_key(photo.stem)}_{name}_{uuid.uuid4().hex[:5]}.png"
                 cv2.imwrite(str(path), frame)
                 views.append(f"plates/{path.name}")
-            return {"video": kept_video, "views": views, "model": model}
+            return {"video": kept_video, "views": views, "model": model, "note": note, "back_and_forth": turn["back_and_forth"]}
 
         return self._start("turnaround", scene_id, "Camera round the building" if building else "Turnaround video of the person", work)
 
@@ -5907,10 +6379,10 @@ class PrevisService:
 
     # v224: poses from a photo (SAM 3D Body, WanGP 24) ------------------------------------------------------------------------------------------
 
-    def _body_poses(self, job: Job, photo: Path, person: int, low: float = 0.0, high: float = 1.0) -> dict[str, Any]:
+    def _body_poses(self, job: Job, photo: Path, person: int, low: float = 0.0, high: float = 1.0, hands: bool = True) -> dict[str, Any]:
         """SAM 3D Body on one photo: its _pose.json (each person's 70 landmarks in 3D). person: 0 the largest, -1 everyone, 1.. from the left."""
         settings = {"model_type": "sam_3d_body_dinov3", "prompt": "Previs pose", "image_refs": [str(photo)], "video_prompt_type": "I",
-                    "model_mode": "full", "custom_settings": {"person": int(person), "backbone": "dinov3"}}
+                    "model_mode": "full" if hands else "body", "custom_settings": {"person": int(person), "backbone": "dinov3"}}
         try:
             files = self._generate(job, settings, low, high)
         except RuntimeError as error:
@@ -6059,6 +6531,17 @@ class PrevisService:
                     print(f"[Previs 3D] {name}: not painted from the photo ({error})")
         return {"matched": matched, "missing": missing, "jobs": jobs}
 
+    def give_photo(self, scene_id: str, object_id: str, photo: Path, name: str = "", body: str = "", paint: bool = True) -> dict[str, Any]:
+        """v313: one figure is this person (of Showrunner's cast): her photo, and with paint her look on the 3D body, in the figure's own pose."""
+        figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id and item.get("type") == "figure"), None)
+        if figure is None:
+            raise ValueError("Choose a figure first.")
+        kept = self.store.keep_file(scene_id, photo, "plates", f"cast_{name or object_id}")
+        change = {"id": object_id, "photo": kept, **({"body": body} if body in ("man", "woman", "child") else {})}
+        self.store.patch_objects(scene_id, [change], author="cast")
+        job = self.paint_from_photo(scene_id, object_id, self.store.resolve(scene_id, kept), True, keep_pose=True) if paint else None
+        return {"photo": kept, "job": job}
+
     def character_pose(self, scene_id: str, object_id: str) -> dict[str, Any]:
         """v237: for a 3D character made before: read the pose of its photo and tie it again."""
         scene = self.store.get(scene_id)
@@ -6077,6 +6560,102 @@ class PrevisService:
             self.store.patch_objects(scene_id, [{"id": object_id, **change}], author="models")
             return {"object": object_id}
         return self._start("pose", scene_id, f"Character's pose: {figure.get('name') or object_id}", work)
+
+    def move_like_video(self, scene_id: str, object_id: str, video: Path, name: str = "", start: float = 0.0, seconds: float = 5.0, rate: int = 8,
+                        person: int = 0, calm: float = 1.0) -> dict[str, Any]:
+        """v314: the figure moves like the person of a video, with its own body, clothes and look. SAM 3D Body reads `rate` stills a second, one by
+        one (the model stays loaded between them), and motionclip.make turns them into a motion. person: 0 the largest one, 1.. from the left in
+        the first still (then followed by where they are)."""
+        figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id and item.get("type") == "figure"), None)
+        if figure is None:
+            raise ValueError("Choose a figure first.")
+        seconds, rate = max(0.5, min(20.0, float(seconds))), max(2, min(24, int(rate)))
+        kept = self.store.keep_file(scene_id, video, "motions", name or "motion")
+
+        def work(job: Job):
+            with tempfile.TemporaryDirectory(prefix="previs3d_moves_") as temporary:
+                done = subprocess.run([ffmpeg_executable(), "-v", "error", "-y", "-ss", f"{max(0.0, float(start)):.3f}", "-t", f"{seconds:.3f}", "-i", str(self.store.resolve(scene_id, kept)),
+                                       "-vf", f"fps={rate},scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'", "-q:v", "2", str(Path(temporary) / "still_%04d.jpg")],
+                                      capture_output=True, text=True, timeout=600)
+                stills = sorted(Path(temporary).glob("still_*.jpg"))
+                if done.returncode or len(stills) < 2:
+                    raise RuntimeError(f"The video could not be read. {done.stderr.strip()[-200:]}")
+                readings: list[dict[str, Any] | None] = []
+                began, where = time.time(), None
+                for number, still in enumerate(stills):
+                    left = (time.time() - began) / number * (len(stills) - number) if number else 0
+                    job.update(text=f"Reading the body in the video: {number + 1} of {len(stills)}" + (f", about {max(1, round(left / 60))} min left" if left > 60 else ""),
+                               progress=0.02 + 0.93 * number / len(stills))
+                    try:
+                        data = self._body_poses(job, still, 0 if person <= 0 else -1, job.progress, job.progress, hands=False)
+                    except RuntimeError as error:
+                        if job.cancelled or "SAM 3D Body: update" in str(error):
+                            raise
+                        if "no person" not in str(error).lower() and "out of range" not in str(error).lower():
+                            if number == 0 or not any(readings):
+                                raise
+                            print(f"[Previs 3D] Still {number + 1} of the video was not read: {error}")
+                        readings.append(None)
+                        continue
+                    people = [entry for entry in data.get("people") or [] if len(entry.get("keypoints_3d_m") or []) >= 70]
+                    middle = lambda entry: ((entry["bbox_xyxy"][0] + entry["bbox_xyxy"][2]) / 2, (entry["bbox_xyxy"][1] + entry["bbox_xyxy"][3]) / 2)  # noqa: E731
+                    boxed = [entry for entry in people if len(entry.get("bbox_xyxy") or []) == 4]
+                    if person > 0 and boxed:
+                        boxed.sort(key=lambda entry: middle(entry)[0])
+                        chosen = min(boxed, key=lambda entry: math.dist(middle(entry), where)) if where else boxed[min(person, len(boxed)) - 1]
+                        where = middle(chosen)
+                        people = [chosen]
+                    readings.append(people[0] if people else None)
+            motion = motionclip.make(readings, rate, calm=max(0.0, min(3.0, float(calm))))
+            folder = self.store.folder(scene_id) / "motions"
+            target = folder / f"{Path(kept).stem}.json"
+            target.write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
+            length = round((motion["count"] - 1) / motion["fps"], 3)
+            self.store.patch_objects(scene_id, [{"id": object_id, "moves": f"motions/{target.name}", "moves_name": name or Path(video).stem, "moves_length": length, "moves_from": 0.0,
+                                                 "moves_to": length, "moves_at": 0.0, "moves_speed": 1.0, "moves_loop": False, "moves_travel": True, "animation": "", "pose": "stand",
+                                                 "joints": {joint: track[0] for joint, track in motion["joints"].items()}, "pose_photo": "", "lift": 0.0}], author="models")
+            print(f"[Previs 3D] Motion from a video: {motion['found']} of {motion['looked']} stills read, {length:.1f} s, {time.time() - began:.0f} s of work")
+            return {"object": object_id, "moves": True, "found": motion["found"], "looked": motion["looked"], "length": length}
+
+        return self._start("moves", scene_id, f"Motion from a video: {figure.get('name') or object_id}", work)
+
+    FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+
+    def face_model(self) -> Path:
+        """v315: MediaPipe's Face Landmarker (Google, Apache 2.0), downloaded the first time."""
+        import urllib.request
+        target = self.root / "models" / "mediapipe" / "face_landmarker.task"
+        with self._face_model_lock:
+            if target.is_file() and target.stat().st_size > 1_000_000:
+                return target
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_suffix(".download")
+            try:
+                with urllib.request.urlopen(self.FACE_MODEL, timeout=60) as response, temporary.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+                if temporary.stat().st_size < 1_000_000 or temporary.read_bytes()[:2] != b"PK":
+                    raise RuntimeError("the download was cut")
+                temporary.replace(target)
+            except Exception as error:
+                temporary.unlink(missing_ok=True)
+                raise RuntimeError(f"The face reader could not be downloaded ({error}). Download it by hand from {self.FACE_MODEL} into {target}.") from error
+        return target
+
+    def keep_face_moves(self, scene_id: str, clip: dict[str, Any]) -> dict[str, Any]:
+        """v315: a face's movement (web/js/face.js) → motions/face_*.json, checked."""
+        names, weights, head = clip.get("names"), clip.get("weights"), clip.get("head")
+        if not (isinstance(names, list) and isinstance(weights, list) and isinstance(head, list) and 1 < len(weights) == len(head) <= 24 * 65 and 0 < len(names) <= 80):
+            raise ValueError("That is not the movement of a face.")
+        number = lambda value, low, high: round(max(low, min(high, float(value))), 3)  # noqa: E731
+        made = {"fps": number(clip.get("fps") or 24, 1, 60), "count": len(weights), "names": [str(name)[:40] for name in names],
+                "weights": [[number(value, 0, 2) for value in row[:len(names)]] for row in weights], "head": [[number(value, -90, 90) for value in row[:3]] for row in head]}
+        if any(len(row) != len(names) for row in made["weights"]) or any(len(row) != 3 for row in made["head"]):
+            raise ValueError("That is not the movement of a face.")
+        folder = self.store.folder(scene_id) / "motions"
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"face_{uuid.uuid4().hex[:8]}.json"
+        target.write_text(json.dumps(made, separators=(",", ":")), encoding="utf-8")
+        return {"face_moves": f"motions/{target.name}", "face_moves_length": round((made["count"] - 1) / made["fps"], 3)}
 
     def pose_from_photo(self, scene_id: str, object_id: str, photo: Path, person: int = 0) -> dict[str, Any]:
         """A figure takes the pose of a person in a photo: every joint, the hands' and the head's too. It keeps where it stands and the way
@@ -6460,7 +7039,7 @@ class PrevisService:
 
         def work(job: Job):
             from PIL import Image
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             job.update(text=f"Deepy looks for {len(pieces)} pieces in the photo of {source.get('name')}", progress=0.05)
@@ -6601,7 +7180,7 @@ class PrevisService:
             return self._start("model", scene_id, f"Clay from the photo: {item['name']}", known_work)
 
         def work(job: Job):
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             request = (f"Find the {name} (about {size['w']:.2f} m wide, {size['h']:.2f} m high, {size['d']:.2f} m deep) in these "
@@ -7338,6 +7917,8 @@ class PrevisService:
         english, other = len(self.ENGLISH_WORDS.findall(text)), len(self.OTHER_WORDS.findall(text))
         if other == 0 and english > 0:
             return text
+        if inline.client() is not None:  # v311: an agent's action starts no Deepy job, and there is no picture to ask the inspector about
+            return text
         client = getattr(self.plugin, "deepy", None)
         if client is None or client.unavailable_reason:
             print(f"[Previs 3D] Not translated (no Deepy): {text}")
@@ -7379,7 +7960,7 @@ class PrevisService:
             raise ValueError("Add photos of the place first.")
 
         def work(job: Job):
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             request = ("Look at this picture of a room (a 3D render). Write one paragraph of 90 to 170 words, in English, that describes exactly "
@@ -7449,7 +8030,7 @@ class PrevisService:
         stored_views = stored_views_json if isinstance(stored_views_json, list) else []  # a room made again: its photos as last checked
 
         def ask(job: Job, request: str, media: list[str], instructions: str, progress: tuple[float, float]) -> str:
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             with deepy_ask(client, request, media=media, workspace="temporary", title=unique_title("Previs 3D - room from photos"),
@@ -7784,7 +8365,7 @@ class PrevisService:
                 pass
 
         def read(job: Job, plan: str, index: int, count: int) -> dict[str, Any] | None:
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             words = {"ca": "Catalan", "es": "Spanish"}.get(str(language or "en")[:2], "English")
@@ -8186,7 +8767,7 @@ class PrevisService:
                 pass
 
         def work(job: Job):
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             legend_words, legend_media = plan_legend(legend)
@@ -8292,7 +8873,7 @@ class PrevisService:
         words = {"ca": "Catalan", "es": "Spanish"}.get(str(language or "en")[:2], "English")
 
         def work(job: Job):
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             job.update(text="Deepy is designing the home", progress=0.05)
@@ -8349,7 +8930,7 @@ class PrevisService:
             return str(result.reply or result.text or "")
 
         def work(job: Job):
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             (folder / "deepy").mkdir(exist_ok=True)
@@ -9154,7 +9735,7 @@ class PrevisService:
         with Image.open(path) as image:
             rgb = np.array(image.convert("RGB"))
         height, width = rgb.shape[:2]
-        if not furniture_available() and self.plugin.deepy.unavailable_reason:
+        if not furniture_available() and self.deepy.unavailable_reason:
             raise ValueError("Neither the furniture detector nor Deepy is there: download the detector in «A house from its plans» (Download next to it), or set up Deepy.")
         names = {"table": "taula", "chair": "cadira", "bed": "llit", "sofa": "sofà", "toilet": "vàter", "sink": "lavabo", "bathtub": "banyera",
                  "stove": "fogons", "refrigerator": "nevera", "wardrobe": "armari", "tv": "tele", "desk": "escriptori",
@@ -9178,7 +9759,7 @@ class PrevisService:
             kitchen = [box for name, box in pieces if name in ("moble de cuina", "fogons")]
             pieces = [("pica de cuina" if name == "lavabo" and any(_overlap(box, unit) > 0.3 for unit in kitchen) else name, box) for name, box in pieces]
             job.update(text=f"The detector found {len(pieces)} pieces", progress=0.3)
-            client = self.plugin.deepy
+            client = self.deepy
             said = ""
             if not client.unavailable_reason:  # Deepy adds what the detector does not know
                 # v203 (the user: «could Deepy see the plans bigger?»): the plan in overlapping parts, each enlarged, one look each; a
@@ -9453,7 +10034,7 @@ class PrevisService:
             # door and glass wall is on it; those boxes, put back on the photo, take the place of Magic Mask's (which misses a glass wall
             # and takes a slatted panel for a window). Magic Mask's stay if Deepy is not there or says nothing.
             try:
-                client = self.plugin.deepy
+                client = self.deepy
                 if True:  # v270: the elevation drawing needs no Deepy; Deepy is asked only if it gives nothing
                     face_u8 = found["Façana"].astype(np.uint8)
                     contours, _ = cv2.findContours(face_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -10514,7 +11095,7 @@ class PrevisService:
                 pool_room = str(other.get("room") or "")
 
         def look(job: Job, index: int) -> list[dict[str, Any]]:
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             request = self.FURNISH_PROMPT + (f"\n\nThe user's notes: {notes.strip()}" if notes.strip() else "")
@@ -10969,7 +11550,7 @@ class PrevisService:
             raise ValueError("Add a photo of the house.")
 
         def work(job: Job):
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             by_level, storeys = self._storeys_text(scene_id)
@@ -11250,7 +11831,7 @@ class PrevisService:
             rooms = self._storey_rooms(scene_id, level)
             if not rooms:
                 raise RuntimeError("This storey has no rooms made from a plan, photos or a description: there is nothing to change with words.")
-            client = self.plugin.deepy
+            client = self.deepy
             if client.unavailable_reason:
                 raise RuntimeError(client.unavailable_reason)
             lines = []
@@ -11477,7 +12058,7 @@ class PrevisService:
 
     def _lora_folder(self) -> Path | None:
         try:
-            return Path(self.plugin.deepy.web_session().get_lora_dir(self.config()["anyangle_model"]))
+            return Path(self.deepy.web_session().get_lora_dir(self.config()["anyangle_model"]))
         except Exception:  # before the web UI has started
             return None
 
@@ -11521,7 +12102,7 @@ class PrevisService:
     def _edit_lora_folder(self) -> Path | None:
         """v280: WanGP's LoRA folder for Qwen Image Edit (2511): loras/qwen, not the Qwen Image 2.1 one (loras/qwen21)."""
         try:
-            return Path(self.plugin.deepy.web_session().get_lora_dir(EDIT_2511))
+            return Path(self.deepy.web_session().get_lora_dir(EDIT_2511))
         except Exception:  # before the web UI has started
             return None
 
@@ -13004,7 +13585,7 @@ class PrevisService:
         def work(job: Job):
             materials = []
             if use_deepy:
-                client = self.plugin.deepy
+                client = self.deepy
                 if client.unavailable_reason:
                     raise RuntimeError(client.unavailable_reason)
                 names = {"ca": "Catalan", "es": "Spanish", "en": "English", "fr": "French"}
@@ -13859,6 +14440,10 @@ class PrevisService:
             source = rgb_copy(self.store.resolve(scene_id, frame["prepared"]))
         refs: list[str] = []
         lines: list[str] = []
+        # v309: the user's reference pictures have their place kept: the set's own flat pictures take what is left of the model's limit
+        styled_by = 1 if structure.get("style") or structure.get("sample_photo") else 0
+        room_for = (2 if structure["model"] == EDIT_2511 else 9) - styled_by
+        looks = (structure.get("looks") or [])[:room_for]
         if frame.get("ids") and frame.get("ids_legend"):
             by_id = {item.get("id"): item for item in (frame.get("snapshot") or {}).get("objects") or []}
             labels = object_labels(self.store.resolve(scene_id, frame["ids"]), frame["ids_legend"], (320, 180))
@@ -13874,7 +14459,7 @@ class PrevisService:
                     found.append((is_flat(item), share, item, alone))
             # v67: only flat things (the paintings, the window): their image is what the pass would blur; more pictures pull the framing
             found = sorted((entry for entry in found if entry[0]), key=lambda entry: -entry[1])
-            for _, _, item, alone in found[:TEXTURE_MAX_REFS]:
+            for _, _, item, alone in found[:min(TEXTURE_MAX_REFS, room_for - len(looks))]:
                 refs.append(str(alone))
                 ys, xs = np.nonzero(labels == next(i for i, entry in enumerate(frame["ids_legend"]) if entry["id"] == item["id"]))
                 spot = where_in_frame([xs.min() / labels.shape[1], ys.min() / labels.shape[0], xs.max() / labels.shape[1], ys.max() / labels.shape[0]])
@@ -13920,6 +14505,9 @@ class PrevisService:
                              f"<image{len(refs) + 1}> is a style reference only: take from it only its photographic look, the quality and colour of "
                              "its light, its colour grading and contrast, its grain and how real its materials look. Never take its content, its "
                              "things or its framing: what is in the picture and where it is come only from <image1>.")
+        more, said = self._look_refs(scene_id, frame_id, [(look["path"], look["text"]) for look in looks], len(refs) + 2, "<image{n}>")
+        refs += more
+        lines += said
         simple = structure.get("simple", True)
         # v72: what the user said each thing is (kept from the review or the inspector); not with the minimal text (v81)
         if not simple and frame.get("ids") and frame.get("ids_legend"):
@@ -13939,7 +14527,7 @@ class PrevisService:
         else:
             head = TEXTURE_PROMPT_SIMPLE if simple else TEXTURE_PROMPT.format(room=room)
         mood = self._english(job, structure.get("mood") or "")  # v102: in English, by Deepy if needed
-        text = "\n".join([without_daylight(head, mood), *lines]) + absent_line(structure.get("absent") or []) + mood_line(mood)
+        text = "\n".join([without_daylight(head, mood or ("light" if any(look["light"] for look in looks) else "")), *lines]) + absent_line(structure.get("absent") or []) + mood_line(mood)
         if structure["model"] in ("h3", P_H3_MODEL):
             return self._texture_realism_h3(job, scene_id, frame_id, frame, structure, source, aspect, mark, description, sample)
         model = structure["model"] if structure["model"] in EDIT_MODELS and structure["model"].startswith("qwen") else "qwen_image_21_turbo_7B"
@@ -13958,6 +14546,8 @@ class PrevisService:
         if picture is None:
             raise RuntimeError("The image model made no picture.")
         label = f"Texture + realism (change {structure['change']:.2f}{', AnyAngle sample' if sample is not None else ''}):\n{text}"
+        if len(looks) < len(structure.get("looks") or []):
+            label += f"\n\n{len(structure['looks']) - len(looks)} reference pictures left out: this model takes no more."
         if structure.get("chain") and structure.get("finish_change", 0) > 0:
             # v87, the last phase of a chain: the finish ("make it more real") with its own LoRAs, the realism result kept as a step
             kept = self.store.keep_file(scene_id, picture, "frames", f"{frame_id}_before_polish{picture.suffix}")
@@ -14006,6 +14596,8 @@ class PrevisService:
         lines: list[str] = []
         look = str(structure.get("style") or "")
         keep_one = 1 if look else 0
+        looks = (structure.get("looks") or [])[:limit - 1 - keep_one]  # v309
+        keep_one += len(looks)
         if frame.get("ids") and frame.get("ids_legend"):
             import numpy as np
             by_id = {item.get("id"): item for item in (frame.get("snapshot") or {}).get("objects") or []}
@@ -14035,7 +14627,10 @@ class PrevisService:
                              f"like it; what is in the picture and where it is come only from <Picture 1>." if sample is not None else
                              f"The photographic look (light, colour grading, contrast, grain) is that of <Picture {len(refs)}>, none of its content.")
         mood = self._english(job, structure.get("mood") or "")  # v102: in English, by Deepy if needed
-        head = without_daylight(H3_TEXTURE_PROMPT, mood) + (f" {description.rstrip('.')}." if description else "")
+        more, said = self._look_refs(scene_id, frame_id, [(entry["path"], entry["text"]) for entry in looks], len(refs) + 1, "<Picture {n}>")
+        refs += more
+        lines += said
+        head = without_daylight(H3_TEXTURE_PROMPT, mood or ("light" if any(entry["light"] for entry in looks) else "")) + (f" {description.rstrip('.')}." if description else "")
         text = " ".join([head, *lines]) + absent_line(structure.get("absent") or []) + mood_line(mood)
         model_type = P_H3_MODEL if p_h3 else self.config()["realistic_model"]
         settings = {"model_type": model_type, "prompt": text, "image_mode": 1, "video_prompt_type": "KI", "image_refs": refs[:limit],
@@ -14049,7 +14644,8 @@ class PrevisService:
         studio = self._people_pose_studio(job, scene_id, frame, picture, 0.9, 1.0)  # v235: the people from their photos (PoseStudio)
         if studio is not None:
             picture = studio
-        updated = self.store.add_realistic(scene_id, frame_id, picture, f"Texture + realism ({'P-H3-Image' if p_h3 else 'H3-Image'}):\n{text}", steps_from=mark)
+        updated = self.store.add_realistic(scene_id, frame_id, picture, f"Texture + realism ({'P-H3-Image' if p_h3 else 'H3-Image'}):\n{text}"
+                                           + (f"\n\n{len(structure['looks']) - len(looks)} reference pictures left out: this model takes no more." if len(looks) < len(structure.get("looks") or []) else ""), steps_from=mark)
         return {"frame": frame_id, "picture": updated["realistic"][-1]}
 
     def _prepare_picture(self, scene_id: str, frame: dict[str, Any], source: Path, options: dict[str, Any]) -> Path:
@@ -14154,6 +14750,78 @@ class PrevisService:
             found.append((share, alone, f"the {object_words(item).replace('the ', '', 1)} {spot}"))
         found.sort(key=lambda entry: -entry[0])
         return [(alone, words) for _, alone, words in found[:limit]]
+
+    def draw(self, scene_id: str, frame_id: str, options: dict[str, Any]) -> dict[str, Any]:
+        """v316: a frame drawn in another style (DRAW_STYLES), as a new version of it. options: style, version (-1: straight from the clay),
+        model, text (more about the look), like (a drawn picture of the set: the same hand, and the same characters)."""
+        frame = next((item for item in self.store.frames(scene_id) if item["id"] == frame_id), None)
+        if frame is None:
+            raise KeyError(f"No frame {frame_id!r}.")
+        style = str(options.get("style") or "")
+        if style not in DRAW_STYLES:
+            raise ValueError("Choose a style.")
+        versions = frame.get("realistic") or []
+        version = int(options.get("version") if options.get("version") is not None else -1)
+        clay = not 0 <= version < len(versions)
+        picture = self.store.resolve(scene_id, frame["clay"] if clay else versions[version])
+        like = str(options.get("like") or "")
+        if like and not any(like in (item.get("drawn") or {}) for item in self.store.frames(scene_id)):
+            raise ValueError("That drawing is no longer in the set.")
+        model = str(options.get("model") or "")
+        model = model if model in EDIT_MODELS else "qwen_image_21_turbo_7B"
+        people = self._photo_figures(scene_id, frame) if clay else []
+        objects = {item["id"]: item for item in (frame.get("snapshot") or {}).get("objects") or []}
+        now = {item["id"]: item for item in self.store.get(scene_id).get("objects") or []}
+        shown = sorted((entry for entry in frame.get("figures") or [] if entry.get("visible", True) and entry["id"] in objects), key=lambda entry: float(entry.get("x", 0.5)))
+        place = str(self.store.get(scene_id).get("prompt") or "").strip().rstrip(".")
+
+        def work(job: Job) -> dict[str, Any]:
+            named = lambda number: f"<Picture {number}>" if model == "h3" else f"<image{number}>"  # noqa: E731
+            most = 3 if model == EDIT_2511 else 8
+            job.update(text="Drawing the frame", progress=0.02)
+            refs, lines = [str(rgb_copy(picture))], [f"Redraw {named(1)} as {DRAW_STYLES[style][0]}."]
+            lines.append("Keep exactly the same camera, framing and perspective, the same place, every object where it is, and each person's position, size, pose, "
+                         "gesture, facial expression and the direction they look in. Add nothing and remove nothing.")
+            if clay:
+                lines.append(f"{named(1)} is a plain 3D model of the scene: its mannequins are living people with hair and clothes, and its plain blocks are the real things they stand for, finished with their own materials and colours.")
+                if place:
+                    lines.append(f"The scene: {self._english(job, place).rstrip('.')}.")
+            if like:
+                refs.append(str(rgb_copy(self.store.resolve(scene_id, like))))
+                lines.append(f"{named(2)} is another shot of the same film: use exactly its drawing style, line, shading and palette. Any person who is in both is the same character: the same face, hair, "
+                             f"colours and clothes as there. Do not copy its framing, its poses or its place.")
+            if clay:
+                where = lambda index: "" if len(shown) == 1 else f" ({['first', 'second', 'third', 'fourth', 'fifth', 'sixth'][index]} from the left)" if index < 6 else ""  # noqa: E731
+                photos = {item["id"]: item["photo"] for item in people}
+                for index, entry in enumerate(shown):
+                    item = {**objects[entry["id"]], **{key: value for key, value in (now.get(entry["id"]) or {}).items() if key in ("description", "clothes", "expression")}}
+                    words = [self._english(job, str(item.get(key) or "")).rstrip(". ") for key in ("description", "clothes")]
+                    feeling = expression_words(item.get("expression"))
+                    said = "; ".join(filter(None, [words[0], f"wearing {words[1]}" if words[1] else "", self._english(job, feeling) if feeling else ""]))
+                    kind = {"woman": "woman", "man": "man", "child": "girl" if item.get("girl") else "boy"}.get(str(item.get("body") or ""), "person")
+                    line = f"The {kind}{where(index)}{': ' + said if said else ''}."
+                    if entry["id"] in photos and len(refs) < most:
+                        refs.append(str(rgb_copy(self.store.resolve(scene_id, photos[entry["id"]]))))
+                        line += f" Their likeness (face, hair{'' if words[1] else ', clothes'}) is the person of {named(len(refs))}, drawn in this style; not that picture's pose or background."
+                    if said or entry["id"] in photos:
+                        lines.append(line)
+            more = self._english(job, re.sub(r"\s+", " ", str(options.get("text") or "")).strip()[:600]).rstrip(". ")
+            if more:
+                lines.append(f"{more}.")
+            lines.append("One coherent drawing, no photograph, no text, no watermark.")
+            text = " ".join(lines)
+            settings = edit_settings(self.config(), model, frame.get("aspect") or "16:9", text, refs, lora_scale=0.0)  # the realism LoRA would undo the drawing
+            if model != "h3":
+                settings.update({"activated_loras": [], "loras_multipliers": ""})
+            made = next((path for path in self._generate(job, settings, 0.05, 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+            if made is None:
+                raise RuntimeError("The image model made no picture.")
+            updated = self.store.add_realistic(scene_id, frame_id, made, f"Drawn ({style}, from {'the clay' if clay else f'version {version + 1}'}, {model})\n{text}")
+            path = updated["realistic"][-1]
+            self.store.update_frame(scene_id, frame_id, drawn={**(updated.get("drawn") or {}), path: style})
+            return {"frame": frame_id, "picture": path, "drawn": style}
+
+        return self._start("realistic", scene_id, f"Drawing: {frame.get('label') or frame.get('camera_name') or 'frame'}", work)
 
     def polish(self, scene_id: str, frame_id: str, version: int = -1, change: float = POLISH_CHANGE, model: str = "", room: str = "",
                style: str = "", snapback: bool = False, simple: bool = True, mood: str = "", fix: str = "",
@@ -14319,7 +14987,8 @@ class PrevisService:
 
     def make_realistic(self, scene_id: str, frame_id: str, prompt: str, references: list[Path], structure: dict[str, Any] | None = None,
                        photo: Path | None = None, angle_strength: float = 1.0, restore: str | None = None,
-                       people: dict[str, Any] | None = None, difix: bool = False, fidelity: float = 0.0) -> dict[str, Any]:
+                       people: dict[str, Any] | None = None, difix: bool = False, fidelity: float = 0.0,
+                       phrases: list | None = None) -> dict[str, Any]:
         """structure: {"prompt", "strength"} to make the picture in two passes. The first one draws a photo that follows the frame's depth map
         (every wall, object and figure stays where the set puts it); the second edits that photo with H3-Image and the references. Without
         references, the first photo is the result. Without structure, H3-Image works from the clay frame alone, more freely."""
@@ -14360,6 +15029,10 @@ class PrevisService:
                          "use_prepared": structure.get("use_prepared") is not False,
                          "prepare": structure.get("prepare") if isinstance(structure.get("prepare"), dict) else {},
                          "finish_change": max(0.0, min(0.8, float(structure.get("finish_change") or 0.0))),
+                         # v309: the reference pictures of Texture + realism, each with its sentence (<ref> it, <base> the capture)
+                         "looks": [{"path": references[look["from"]], "text": re.sub(r"\s+", " ", str(look.get("text") or "")).strip()[:1500], "light": bool(look.get("light"))}
+                                   for look in (structure.get("looks") or [])[:12] if isinstance(look, dict) and type(look.get("from")) is int
+                                   and 0 <= look["from"] < len(references) and str(look.get("text") or "").strip()],
                          "snapback": structure.get("snapback", True) is not False,
                          "control": "lines" if structure.get("control") == "lines" else "depth",  # v63: what Z-Image's ControlNet follows
                          "coherence": max(0.0, min(0.6, float(structure.get("coherence") if structure.get("coherence") is not None else COHERENCE_DENOISE))),
@@ -14556,6 +15229,7 @@ class PrevisService:
         inner = work
 
         def work(job: Job):
+            job.phrases = [re.sub(r"\s+", " ", str(phrase)).strip()[:300] for phrase in (phrases or [])[:40] if str(phrase).strip()]
             plain = self.store.add_realistic
 
             def add(sid, fid, picture, *args, **kwargs):

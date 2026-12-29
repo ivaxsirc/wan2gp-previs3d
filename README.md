@@ -120,7 +120,7 @@ el de reconstrucció, el de l'estructura (Z-Image ControlNet) i el que fa realis
 
 ### Limitacions
 
-- La connexió amb Showrunner fa servir la seva API web interna, que pot canviar entre versions de WanGP.
+- La connexió amb Showrunner fa servir la seva API per a plugins (WanGP 24.10 o posterior); amb un WanGP més antic, la seva API web interna.
 - La qualitat del plató que munta Deepy depèn del model que faci servir; per això tot és editable a mà.
 
 ---
@@ -224,10 +224,11 @@ TripoSG), the reconstruction model, the structure model (Z-Image ControlNet) and
 
 ### Limits
 
-- The Showrunner link uses its internal web API, which may change between WanGP versions.
+- The Showrunner link uses its API for plugins (WanGP 24.10 or later); with an older WanGP, its internal web API.
 - How good Deepy's layout is depends on the model it runs; that is why everything stays editable by hand.
 
 three.js (MIT) is included under `web/vendor/three/`.
 
 - **WinkyUpscaler 2** (faithful ×2/×4 enlarging): network `winkynet.py` by Luca Castelli (zyromay / Winky, https://getwinky.me), Apache-2.0; its weights are downloaded apart from Models.
+- **GNM Body** (Google, https://github.com/google/GNM, Apache 2.0, `web/assets/GNM_LICENSE.txt`): `web/assets/gnm.json`, made from its body and OpenXR head models: the body, the 68 OpenXR face expressions moved onto it, and body shapes fitted to MakeHuman's (women, men, ages, weight and muscle). The «Face that moves» body.
 - **LivePortrait** («Retouch the face»): the human part of https://github.com/KwaiVGI/LivePortrait in `liveportrait/` (MIT, Kuaishou), used by `faceedit.py`; its weights are downloaded apart from Models. Its face detector (insightface's SCRFD, `det_10g.onnx`) is for non-commercial use.

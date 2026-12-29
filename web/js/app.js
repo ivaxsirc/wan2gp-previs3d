@@ -5,10 +5,13 @@ import {ASPECTS, Stage} from './stage.js';
 import {BODIES, BODY_HEIGHTS, BODY_LABELS, JOINT_LABELS, JOINTS, POSE_LABELS, POSES, poseRotations} from './figure.js';
 import {api, showrunner} from './api.js';
 import {Studio, zipFiles} from './studio.js';
+import {readFace} from './face.js';
+import {clipMoment, faceMoment, CAMERA_MOVES, FPS, LENGTHS, moveWords, movedCamera, shotPath} from './motion.js';
+import {ASPECTS as LOOK_ASPECTS, rolePhrases, roleLines, sharedAspects, textureLooks} from './roles.js';
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '302';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '316';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -349,6 +352,18 @@ function applyPlanSheets() {
   stage.showPlanSheets(Boolean(state.planSheets), state.levelFilter === 'all' ? 'all' : state.levelFilter);
 }
 
+// v265: what lies over a storey (a ceiling, a roof, the floor of the storey above): put away to see inside (and in the studio, v310)
+function overhead(item) {
+  const levels = sceneLevels();
+  const lowest = Math.min(0, ...levels.map((entry) => entry.id));
+  const level = item.level || 0;
+  const flat = item.type === 'plane' || (['box', 'wall'].includes(item.type) && Number(item.size?.h || 1) < 0.45);
+  if (!flat || item.type === 'figure') return false;
+  const height = Number(item.position?.[1] || 0) - Number(levels.find((entry) => entry.id === level)?.elevation ?? level * 3);
+  const floor = item.spec_wall === 'floor' || /^(terra|floor|forjat|suelo)/i.test(item.name || '') || (item.type === 'plane' && item.drawn_walls !== undefined && height < 0.3);
+  return height > 1.8 || (floor && level > lowest && item.id !== 'floor');
+}
+
 function applyEditorHidden() {
   if (!state.scene || !stage) return;
   applyPlanSheets();
@@ -356,18 +371,6 @@ function applyEditorHidden() {
   if (state.soloRoom && !solo) state.soloRoom = '';
   stage.setEditorClip(solo ? roomFootprint(state.soloRoom) : null);
   stage.setEditorCutaway(solo ? roomWalls(state.soloRoom, solo) : null);
-  // v265: what lies over a storey (a ceiling, a roof, the floor of the storey above): put away to see inside
-  const levels = sceneLevels();
-  const lowest = Math.min(0, ...levels.map((level) => level.id));
-  const elevationOf = (id) => Number(levels.find((level) => level.id === id)?.elevation ?? id * 3);
-  const overhead = (item) => {
-    const level = item.level || 0;
-    const flat = item.type === 'plane' || (['box', 'wall'].includes(item.type) && Number(item.size?.h || 1) < 0.45);
-    if (!flat || item.type === 'figure') return false;
-    const height = Number(item.position?.[1] || 0) - elevationOf(level);
-    const floor = item.spec_wall === 'floor' || /^(terra|floor|forjat|suelo)/i.test(item.name || '') || (item.type === 'plane' && item.drawn_walls !== undefined && height < 0.3);
-    return height > 1.8 || (floor && level > lowest && item.id !== 'floor');
-  };
   const ids = state.scene.objects.filter((item) => (solo ? !solo.has(item.id)
     // v186 (the user: «choosing the ground floor it still shows both»): a storey chosen shows that storey alone, the ones under it put away too
     : (state.levelFilter !== 'all' && (item.level || 0) !== state.levelFilter && !(state.withBelow && (item.level || 0) < state.levelFilter))
@@ -1050,11 +1053,181 @@ function renderInspector() {
   }
   if (item.type === 'asset') renderAssetFields(panel, item);
   if (item.type === 'scan') renderScanFields(panel, item);
+  if (item.type !== 'figure' && item.type !== 'scan') panel.append(studioRow(item));  // v310
   const flags = h('div', {class: 'actions'},
     h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: item.locked, onchange: (event) => { changeObject(item, {locked: event.target.checked}); stage.attachTransform(); }}), t('Locked')),
     item.type !== 'figure' ? h('label', {class: 'check', title: t('Shown while editing, left out of captured frames')}, h('input', {type: 'checkbox', checked: item.hidden_in_frames, onchange: (event) => changeObject(item, {hidden_in_frames: event.target.checked})}), t('Hide in frames')) : null);
   panel.append(flags);
   panel.append(h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: () => stage.focusSelection()}, t('Focus')), h('button', {class: 'plain', onclick: duplicateSelection}, t('Duplicate')), h('button', {class: 'plain danger', onclick: removeSelection}, t('Delete'))));
+}
+
+// v314: a figure moves like the person of a video, with its own body (SAM 3D Body, then motionclip.py). It moves in «Moving shot»; in the set it
+// shows the moment chosen here.
+const motionClips = new Map();
+function motionClip(path) {
+  const key = `${state.scene.id}/${path}`;
+  if (!motionClips.has(key)) motionClips.set(key, fetch(api.fileUrl(state.scene.id, path)).then((answer) => {
+    if (!answer.ok) throw new Error(t('The motion of the figure is no longer there.'));
+    return answer.json();
+  }).catch((error) => { motionClips.delete(key); throw error; }));
+  return motionClips.get(key);
+}
+
+function renderMovesFields(panel, item) {
+  panel.append(fieldRow(t('Move like in a video'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    h('button', {class: 'plain small', type: 'button', onclick: () => movesDialog(item)}, item.moves ? t('Another video…') : t('Choose a video…')),
+    item.moves ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {moves: ''}); renderInspector(); }}, t('Take it away')) : null),
+    item.moves ? t('It moves so in «Moving shot»') : t('The figure copies what the person of a video does, with its own body')));
+  if (!item.moves) return;
+  const length = item.moves_length || 0;
+  const show = async (moment, final) => {
+    try {
+      const clip = await motionClip(item.moves);
+      const now = clipMoment(clip, {...item, moves_from: 0, moves_to: length, moves_loop: false, moves_speed: 1}, moment);
+      changeObject(item, {moves_at: moment, pose: 'stand', joints: now.joints, lift: round(now.lift, 3)}, final);
+    } catch (error) { fail(error); }
+  };
+  panel.append(h('p', {class: 'note'}, `${item.moves_name || t('Motion')} · ${length.toFixed(1)} s`),
+    fieldRow(t('Moment'), slider(item.moves_at || 0, 0, Math.max(0.05, length), 0.04, show, t('seconds'))),
+    fieldRow(t('From second'), slider(item.moves_from || 0, 0, length, 0.04, (value, final) => changeObject(item, {moves_from: Math.min(value, (item.moves_to || length) - 0.1)}, final))),
+    fieldRow(t('To second'), slider(item.moves_to || length, 0, length, 0.04, (value, final) => changeObject(item, {moves_to: Math.max(value, (item.moves_from || 0) + 0.1)}, final))),
+    fieldRow(t('Speed'), slider(item.moves_speed || 1, 0.25, 3, 0.05, (value, final) => changeObject(item, {moves_speed: value}, final), '×')),
+    h('div', {class: 'actions', style: 'justify-content:flex-start;flex-wrap:wrap'},
+      h('label', {class: 'check', title: t('The part between those seconds, again and again')}, h('input', {type: 'checkbox', checked: Boolean(item.moves_loop), onchange: (event) => changeObject(item, {moves_loop: event.target.checked})}), t('Repeat it')),
+      h('label', {class: 'check', title: t('Off: it moves without leaving its place (a treadmill, dancing on the spot)')}, h('input', {type: 'checkbox', checked: item.moves_travel !== false, onchange: (event) => changeObject(item, {moves_travel: event.target.checked})}), t('It goes over the floor'))));
+}
+
+// v315: the face too, read by MediaPipe here in the page (face.js), on GNM's face
+const dressedFor = (item) => (item.outfit && Object.keys(item.outfit).length ? {} : {outfit: {top: 'tshirt', bottom: 'trousers', shoes: true, hair: item.body === 'woman' || item.girl ? 'long' : 'short'}});
+async function faceOfVideo(video, item, {start, seconds, who, calm, mirror, name, status, dialog, body}) {
+  const scene = state.scene.id;
+  let closed = false;
+  dialog?.addEventListener('close', () => { closed = true; }, {once: true});
+  const clip = await readFace(video, {modelUrl: api.faceModelUrl, start, seconds, who, calm, mirror, stopped: () => closed,
+    onProgress: (done, count) => { status.textContent = count ? t('Reading the face: {done} of {count}', {done, count}) : t('Loading the face reader (the first time it downloads 4 MB)…'); }});
+  if (!clip || closed || state.scene.id !== scene) return false;
+  const kept = await api.keepFaceMoves(scene, clip);
+  const now = findObject(item.id);
+  if (!now) return false;
+  changeObject(now, {...kept, face_moves_name: name.replace(/\.[^.]+$/, '').slice(0, 60), face_moves_from: 0, face_moves_at: 0, face_moves_strength: 1, face_moves_head: true, face_moves_body: body,
+    face_shape: faceMoment(clip, 0).shape, human: true, gnm: true, plain: false, ...(now.human ? {} : dressedFor(now))});
+  await save();
+  if (clip.found < clip.looked * 0.7) toast(t('In some moments the face was not seen: there it goes from one expression to the next.'), 'error');
+  return true;
+}
+
+function renderFaceMovesFields(panel, item) {
+  panel.append(fieldRow(t('The face of a video'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    h('button', {class: 'plain small', type: 'button', disabled: !!item.model, onclick: () => faceMovesDialog(item)}, item.face_moves ? t('Another video…') : t('Choose a video…')),
+    item.face_moves ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {face_moves: '', face_shape: {}}); renderInspector(); }}, t('Take it away')) : null),
+    item.model ? t('A character made from photos cannot move its face') : item.face_moves ? t('It moves so in «Moving shot»') : t('Expressions, lips, eyes and head of someone who talks or acts to the camera')));
+  if (!item.face_moves) return;
+  const length = item.face_moves_length || 0, together = item.face_moves_body && item.moves;
+  const show = async (moment, final) => {
+    try { changeObject(item, {face_moves_at: moment, face_shape: faceMoment(await motionClip(item.face_moves), moment, item.face_moves_strength ?? 1).shape}, final); } catch (error) { fail(error); }
+  };
+  panel.append(h('p', {class: 'note'}, `${item.face_moves_name || t('Motion')} · ${length.toFixed(1)} s${together ? ` · ${t('together with the body')}` : ''}`),
+    fieldRow(t('Moment'), slider(item.face_moves_at || 0, 0, Math.max(0.05, length), 0.04, show, t('seconds'))),
+    ...(together ? [] : [fieldRow(t('From second'), slider(item.face_moves_from || 0, 0, length, 0.04, (value, final) => changeObject(item, {face_moves_from: value}, final)))]),
+    fieldRow(t('Expression strength'), slider(item.face_moves_strength ?? 1, 0, 2, 0.05, async (value, final) => {
+      changeObject(item, {face_moves_strength: value}, final);
+      await show(item.face_moves_at || 0, final);
+    }, '×')),
+    ...(together ? [] : [h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: item.face_moves_head !== false, onchange: (event) => changeObject(item, {face_moves_head: event.target.checked})}), t('The head too'))]));
+}
+
+function faceMovesDialog(item) {
+  const video = h('video', {controls: true, muted: true, playsinline: true, hidden: true, style: 'width:100%;max-height:300px;border-radius:4px;background:#000'});
+  let start = 0, seconds = 5, calm = 1;
+  const parts = h('div', {}), status = h('p', {class: 'note'}, t('It is read here, in the browser: the video is not sent anywhere.'));
+  const file = h('input', {type: 'file', accept: 'video/*', onchange: () => {
+    if (!file.files?.[0]) return;
+    video.src = URL.createObjectURL(file.files[0]);
+    video.hidden = false;
+  }});
+  video.addEventListener('loadedmetadata', () => {
+    const length = Number.isFinite(video.duration) ? video.duration : 60;
+    start = 0;
+    seconds = Math.min(10, length);
+    parts.replaceChildren(
+      fieldRow(t('Begins at'), slider(0, 0, Math.max(0.1, round(length - 0.5, 1)), 0.1, (value) => { start = value; video.currentTime = value; }, t('seconds'))),
+      fieldRow(t('Lasts'), slider(seconds, 0.5, Math.min(60, Math.max(0.6, round(length, 1))), 0.1, (value) => { seconds = value; }, t('seconds'))));
+  });
+  const who = h('select', {}, h('option', {value: 0}, t('The largest one')), [1, 2, 3, 4].map((number) => h('option', {value: number}, t('Number {n} from the left, when it begins', {n: number}))));
+  const mirror = h('input', {type: 'checkbox'});
+  openDialog(h('h3', {}, t('The face of a video: {name}', {name: item.name})),
+    h('p', {class: 'note'}, t('Best close and from the front, with even light. You can record yourself with the phone acting the scene.')),
+    fieldRow(t('Video'), file), video, parts, fieldRow(t('Which person'), who),
+    h('label', {class: 'check'}, mirror, t('It is a mirrored selfie: swap left and right')),
+    fieldRow(t('Take out the shaking'), slider(1, 0, 3, 0.1, (value) => { calm = value; })), status,
+    item.human && item.gnm ? null : h('p', {class: 'note'}, t('The figure will take the realistic body whose face moves.')),
+    h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', type: 'button', onclick: async (event) => {
+      if (!file.files?.[0]) { toast(t('Choose the video first.'), 'error'); return; }
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        if (await faceOfVideo(video, item, {start, seconds, who: +who.value, calm, mirror: mirror.checked, name: file.files[0].name, status, dialog: button.closest('dialog'), body: false})) {
+          closeDialog();
+          renderInspector();
+          toast(t('The face is ready. Capture a close frame and open «Moving shot» to see it.'));
+        }
+      } catch (error) { fail(error); status.textContent = ''; button.disabled = false; }
+    }}, t('Read the face'))));
+}
+
+function movesDialog(item) {
+  const video = h('video', {controls: true, muted: true, playsinline: true, hidden: true, style: 'width:100%;max-height:300px;border-radius:4px;background:#000'});
+  let start = 0, seconds = 5, rate = 8;
+  const cost = h('p', {class: 'note'});
+  const tell = () => { cost.textContent = t('{count} pictures will be read, one by one. The first time, WanGP downloads SAM 3D Body.', {count: Math.round(seconds * rate)}); };
+  const parts = h('div', {});
+  const file = h('input', {type: 'file', accept: 'video/*', onchange: () => {
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    video.src = URL.createObjectURL(chosen);
+    video.hidden = false;
+  }});
+  video.addEventListener('loadedmetadata', () => {
+    const length = Number.isFinite(video.duration) ? video.duration : 60;
+    start = 0;
+    seconds = Math.min(5, length);
+    parts.replaceChildren(
+      fieldRow(t('Begins at'), slider(0, 0, Math.max(0.1, round(length - 0.5, 1)), 0.1, (value) => { start = value; video.currentTime = value; }, t('seconds'))),
+      fieldRow(t('Lasts'), slider(seconds, 0.5, Math.min(20, Math.max(0.6, round(length, 1))), 0.1, (value) => { seconds = value; tell(); }, t('seconds'))));
+    tell();
+  });
+  const often = h('select', {onchange: () => { rate = +often.value; tell(); }}, [[5, t('5 a second: calm movements')], [8, t('8 a second: walking, gestures')], [12, t('12 a second: running, dancing')], [24, t('24 a second: kicks and spins (slow)')]]
+    .map(([value, label]) => h('option', {value, selected: value === rate}, label)));
+  const who = h('select', {}, h('option', {value: 0}, t('The largest one')), [1, 2, 3, 4].map((number) => h('option', {value: number}, t('Number {n} from the left, when it begins', {n: number}))));
+  let calm = 1;
+  const face = h('input', {type: 'checkbox', disabled: !!item.model});
+  tell();
+  openDialog(h('h3', {}, t('Move like in a video: {name}', {name: item.name})),
+    h('p', {class: 'note'}, t('One person, whole body in view, the camera still and no cuts: so it reads best. A video from your phone is fine.')),
+    fieldRow(t('Video'), file), video, parts, fieldRow(t('Read'), often), fieldRow(t('Which person'), who),
+    fieldRow(t('Take out the shaking'), slider(1, 0, 3, 0.1, (value) => { calm = value; }), t('More: smoother, but quick movements lose strength')),
+    h('label', {class: 'check', title: item.model ? t('A character made from photos cannot move its face') : t('It needs the face to be seen: in a video of the whole body it is small')}, face, t('Its face too')), cost,
+    h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', type: 'button', onclick: async (event) => {
+      if (!file.files?.[0]) { toast(t('Choose the video first.'), 'error'); return; }
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        if (face.checked) {
+          const read = await faceOfVideo(video, item, {start, seconds, who: +who.value, calm, mirror: false, name: file.files[0].name, status: cost, dialog: button.closest('dialog'), body: true}).catch((error) => {
+            toast(`${t(error.message)} ${t('The body is read all the same.')}`, 'error');  // no face seen: the body's movement does not need it
+            return true;
+          });
+          if (!read) return;
+        }
+        await save();
+        const job = await api.moveLikeVideo(state.scene.id, item.id, {video: file.files[0], start: String(start), seconds: String(seconds), rate: String(rate), person: who.value, calm: String(calm)});
+        state.jobs.push(job);
+        closeDialog();
+        renderJobs();
+        pollJobs();
+        toast(t('Reading the movement: it is done in the background.'));
+      } catch (error) { fail(error); button.disabled = false; }
+    }}, t('Read the movement'))));
 }
 
 function renderFigureFields(panel, item) {
@@ -1065,7 +1238,13 @@ function renderFigureFields(panel, item) {
     renderInspector();
   }}, BODY_LABELS[body])))));
   panel.append(fieldRow(t('Height'), slider(item.height, 0.8, 2.3, 0.01, (value, final) => changeObject(item, {height: value}, final), t('metres'))));
-  panel.append(fieldRow(t('Pose'), h('select', {onchange: (event) => { changeObject(item, {pose: event.target.value, joints: {}, pose_photo: ''}); }},
+  panel.append(fieldRow(t('Pose'), h('select', {onchange: (event) => {
+    const pose = event.target.value;
+    const seat = pose === 'sit' ? seatBeside(item) : null;  // v313: sitting beside a sofa is sitting on it, not in the air next to it
+    const up = pose !== 'sit' && item.pose === 'sit' ? {lift: 0} : {};
+    changeObject(item, {pose, joints: {}, pose_photo: '', ...up, ...(seat || {})});
+    if (seat) renderInspector();
+  }},
     POSES.map((pose) => h('option', {value: pose, selected: pose === item.pose}, POSE_LABELS[pose])))));
   // v300: the poses you keep (as Dessindai's pose gallery, but yours), and the portrait studio
   panel.append(fieldRow(t('My poses'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
@@ -1076,12 +1255,12 @@ function renderFigureFields(panel, item) {
     h('button', {class: 'plain small', type: 'button', onclick: () => studioDialog(item)}, t('Open the studio…'))),
     t('Alone on a backdrop: front, ¾, profile and back; clay, wireframe or skeleton; pictures to save')));
   panel.append(fieldRow(t('Off the floor'), slider(item.lift || 0, 0, 2, 0.01, (value, final) => changeObject(item, {lift: value}, final), t('metres, for jumps'))));
-  const cast = state.sr.production?.cast || [];
+  const cast = (state.sr.production?.cast || []).filter((member) => !member.place);  // v311: a place plays nobody
   if (cast.length) {
     panel.append(fieldRow(t('Played by'), h('select', {onchange: (event) => {
       const member = cast.find((entry) => entry.id === event.target.value);
-      changeObject(item, {cast: event.target.value, ...(member && /^Figure \d+$/.test(item.name) ? {name: member.name} : {}), ...(member && !item.description ? {description: member.description || ''} : {})});
-    }}, h('option', {value: ''}, t('Nobody from the cast')), cast.map((member) => h('option', {value: member.id, selected: member.id === item.cast}, member.name)))));
+      if (member) playAs(item, member); else changeObject(item, {cast: ''});
+    }}, h('option', {value: ''}, t('Nobody from the cast')), cast.map((member) => h('option', {value: member.id, selected: member.id === item.cast}, member.name))), t('The figure becomes that person: name, photo and look')));
   }
   panel.append(fieldRow(t('Looks'), textInput(item.description, (value) => changeObject(item, {description: value}), {multiline: true, placeholder: t('What the realistic picture should show: age, clothes, hair')})));
   // v214: a real photo of the person, given to the realistic picture as her
@@ -1114,8 +1293,8 @@ function renderFigureFields(panel, item) {
   const expressionText = textInput(EXPRESSIONS[item.expression] ? '' : item.expression || '', (value) => changeObject(item, {expression: value}), {placeholder: t('Or in your words: a shy smile')});
   panel.append(fieldRow(t('Expression'), h('div', {},
     h('div', {class: 'chips expressions'}, ...Object.keys(EXPRESSIONS).map((key) => h('button', {type: 'button', class: item.expression === key || (!item.expression && key === 'rest') ? 'on' : '',
-      onclick: () => { changeObject(item, {expression: key === 'rest' ? '' : key}); renderInspector(); }}, EXPRESSION_LABELS()[key]))),
-    expressionText), t('In the realistic picture (the 3D face does not change)')));
+      onclick: () => { changeObject(item, {expression: key === 'rest' ? '' : key, face_shape: {}}); renderInspector(); }}, EXPRESSION_LABELS()[key]))),
+    expressionText), item.gnm ? t('In 3D (the GNM face) and in the realistic picture') : t('In the realistic picture (the 3D face does not change: tick «Face that moves»)')));
   panel.append(fieldRow(t('Eyes'), h('select', {onchange: (event) => changeObject(item, {eyes: event.target.value})},
     h('option', {value: '', selected: item.eyes !== 'camera'}, t('Where the head looks')), h('option', {value: 'camera', selected: item.eyes === 'camera'}, t('At the camera')))));
   const head = poseRotations(item.pose, item.joints || {}).head;
@@ -1135,6 +1314,10 @@ function renderFigureFields(panel, item) {
       changeObject(item, {human: event.target.checked, ...(event.target.checked ? dressed : {})}); renderInspector(); }}), t('A human body instead of the mannequin')),
     t('It takes every pose and joint, like the mannequin')));
   if (item.human) {
+    // v304 (the user: «in close shots the facial expressions matter a lot»): GNM's body (Google, Apache 2.0): its face takes the expression
+    panel.append(fieldRow(t('Face that moves'), h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: !!item.gnm,
+      onchange: (event) => { changeObject(item, {gnm: event.target.checked}); renderInspector(); }}), t('GNM body: the face takes the expression')),
+      t('Google’s body model, with eyes, teeth and tongue: the Expression buttons move its face in 3D')));
     // v242: painted from a photo of the person (its pose read by SAM 3D Body, the photo projected on the body; the back drawn by Qwen)
     panel.append(fieldRow(t('Painted from a photo'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
       h('button', {class: 'plain small', type: 'button', onclick: () => paintDialog(item)}, item.skin?.photo ? t('Another photo…') : t('From a photo…')),
@@ -1180,8 +1363,10 @@ function renderFigureFields(panel, item) {
     panel.append(h('p', {class: 'note'}, t('Shapes only, for the camera and the realistic picture: the «Look» and the photo say the rest.')));
   }
   // v216: a character made from photos on this figure
+  renderMovesFields(panel, item);  // v314
+  renderFaceMovesFields(panel, item);  // v315
   // v227: its motion from a video (ActionMesh V2), and the moment of it shown
-  panel.append(fieldRow(t('Motion from a video'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+  panel.append(fieldRow(t('A moving 3D model'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     h('button', {class: 'plain small', type: 'button', onclick: () => motionDialog(item)}, item.animation ? t('Another video…') : t('From a video…')),
     item.animation ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {animation: '', animation_length: 0, moment: 0}); renderInspector(); }}, t('Back to the mannequin')) : null),
     item.animation ? t('It shows one moment of the motion: choose it below. Its pose and joints do not move it.') : t('ActionMesh V2 makes it from the video\u2019s first frame and gives it the motion')));
@@ -1210,7 +1395,7 @@ function renderFigureFields(panel, item) {
   panel.append(h('div', {class: 'actions'}, h('button', {class: 'plain', title: t('Click a chair, sofa or bed: the person sits or lies on it; the floor: she stands there'), onclick: () => {
     toast(t('Click where the person goes: on a chair, sofa or bed she sits or lies on it; on the floor she stands there (Esc: never mind).'));
     stage.startPlacing(({id, point}) => {
-      const target = state.scene.objects.find((entry) => entry.id === id);
+      const target = asSeat(state.scene.objects.find((entry) => entry.id === id));
       if (target && (SEATED.includes(target.shape) || target.shape === 'bed')) {
         const place = personOn(target, {height: item.height, pose: item.pose === 'lying' || target.shape === 'bed' ? 'lying' : 'sit'});
         changeObject(item, {position: place.position, rotation: place.rotation, pose: place.pose, lift: place.lift, joints: {}, room: target.room || item.room, level: target.level ?? item.level});
@@ -1712,6 +1897,10 @@ function renderCameraInspector(panel, camera) {
   }
   if (!camera.plate_background) plateSection.append(h('p', {class: 'note'}, t('Look through the camera with the picture over it. First match the camera: change the lens, the position and "Looks at" until the floor, the walls and the corners fall on the picture’s. Then move and scale the objects onto it. The picture never goes into frames.')));
   panel.append(plateSection);
+  // v305: the shot's notes, for the storyboard (Previs's own «Where …» notes of a tour are not shown here)
+  const ownNotes = (camera.notes || '').startsWith('Where ') ? '' : camera.notes || '';
+  panel.append(fieldRow(t('Notes for the storyboard'), h('textarea', {class: 'field', rows: 2, style: 'min-height:48px', placeholder: t('What happens in this shot, the action, the sound…'),
+    onchange: (event) => changeCamera(camera, {notes: event.target.value.trim()})}, ownNotes)));
   const shots = state.sr.production?.shots || [];
   if (shots.length) {
     panel.append(fieldRow(t('For shot'), h('select', {onchange: (event) => {
@@ -1723,7 +1912,9 @@ function renderCameraInspector(panel, camera) {
   const looking = state.view === camera.id;
   panel.append(h('div', {class: 'actions'},
     h('button', {class: `plain${looking ? ' on' : ''}`, onclick: () => setView(looking ? 'editor' : camera.id)}, looking ? t('Back to free view') : t('Look through')),
-    h('button', {class: 'plain', title: t('Put this camera where you are looking from'), disabled: looking, onclick: () => changeCamera(camera, stage.viewAsCamera())}, t('Match my view'))));
+    h('button', {class: 'plain', title: t('Put this camera where you are looking from'), disabled: looking, onclick: () => changeCamera(camera, stage.viewAsCamera())}, t('Match my view')),
+    h('button', {class: 'plain', title: t('Figures floating or sunk, hands or feet inside furniture, heads cut by the frame or hidden: before making it realistic'),
+      onclick: () => shotCheckDialog(camera)}, t('Check the shot'))));
   panel.append(h('p', {class: 'note'}, looking ? t('Drag in the view to move this camera; scroll to dolly in or out.') : t('Double-click a camera in the list to look through it.')));
   panel.append(h('div', {class: 'actions'}, h('button', {class: 'plain', onclick: duplicateSelection}, t('Duplicate')), h('button', {class: 'plain danger', onclick: removeSelection}, t('Delete'))));
 }
@@ -1733,6 +1924,9 @@ function renderSceneInspector(panel) {
   panel.append(h('h3', {}, t('The set')), h('div', {class: 'sub'}, t('{objects} objects, {cameras} cameras', {objects: scene.objects.length, cameras: scene.cameras.length})));
   panel.append(fieldRow(t('Title'), textInput(scene.title, (value) => { scene.title = value || scene.title; commit(); renderBar(); })));
   // The floors of a house: name and height of each floor's level.
+  const cast = castSection();  // v313
+  if (cast) panel.append(cast);
+  panel.append(studioRow(null));  // v310
   const levelsSection = h('div', {class: 'section'}, h('h2', {}, t('Floors')));
   for (const level of sceneLevels()) {
     const name = h('input', {type: 'text', value: level.name, placeholder: levelName({...level, name: ''})});
@@ -1920,7 +2114,10 @@ function refreshPlate() {
 function shotContext() {
   const production = state.sr.production;
   const shot = production?.shots?.find((entry) => entry.id === state.scene.link?.shot);
-  if (!shot) return '';
+  if (!shot) {  // v313: with no shot chosen, the people of the production all the same
+    const people = castPeople();
+    return people.length ? `Cast of the production (put only the people the description mentions; set each figure's cast field to its id and its name to the person's): ${people.map((member) => `${member.name} [id ${member.id}]${member.description ? `: ${member.description}` : ''}`).join('; ')}` : '';
+  }
   const cast = (production.cast || []).filter((member) => (shot.cast || []).includes(member.id));
   return [`Shot: ${shotName(shot)}`, shot.intent ? `What happens: ${shot.intent}` : '', shot.camera ? `Camera: ${shot.camera}` : '', shot.duration_s ? `Length: ${shot.duration_s} s` : '',
     cast.length ? `Cast (set each figure's cast field to its id): ${cast.map((member) => `${member.name} [id ${member.id}]${member.description ? `: ${member.description}` : ''}`).join('; ')}` : ''].filter(Boolean).join('\n');
@@ -1957,7 +2154,7 @@ function briefPeopleDialog() {
     });
     input.click();
   };
-  const cast = (state.sr.production?.cast || []).filter((member) => member.master);
+  const cast = (state.sr.production?.cast || []).filter((member) => member.master && !member.place);
   const fromCast = (event) => popover(event.currentTarget, cast.map((member) => [member.name, () => {
     if (briefPeople.people.some((person) => person.member === member.id) || briefPeople.people.length >= 12) return;
     briefPeople.people.push({member: member.id, url: showrunner.fileUrl(state.scene.link.production, member.master), thumb: showrunner.fileUrl(state.scene.link.production, member.master),
@@ -1975,6 +2172,72 @@ function briefPeopleDialog() {
     h('label', {class: 'check'}, paint, ' ', t('Paint each figure with her photo (a realistic body, SAM 3D Body; in the pose Deepy gives her)')),
     h('p', {class: 'note'}, t('Without it, the photo is only for the realistic picture.')),
     h('div', {class: 'buttons'}, h('button', {class: 'primary', onclick: closeDialog}, t('Done'))));
+}
+
+// v313 (the user: «that each figure already has the photo of the person of the cast, and that figure is understood to be that person»)
+const castLook = () => localStorage.getItem('previs3d:cast-look') !== '0';
+const bodyOf = (member) => {
+  const words = `${member.role || ''} ${member.description || ''}`.toLowerCase();
+  const says = (list) => new RegExp(`(^|[^\\p{L}])(${list})($|[^\\p{L}])`, 'u').test(words);
+  if (says('boy|girl|child|kid|toddler|nen|nena|niño|niña')) return 'child';
+  if (says('woman|girlfriend|lady|she|her|female|mother|wife|dona|noia|mujer|chica|senyora|mare')) return 'woman';
+  if (says('man|guy|he|his|male|father|husband|home|noi|hombre|chico|senyor|pare')) return 'man';
+  return '';
+};
+const castPeople = () => (state.sr.production?.cast || []).filter((member) => !member.place);
+
+// The figure is this person: her name, her words and her photo, and (when wanted) her look painted on a realistic 3D body
+async function playAs(item, member, paint = castLook()) {
+  const body = bodyOf(member);
+  const same = item.cast === member.id;
+  changeObject(item, {cast: member.id, name: member.name || item.name, ...(same && item.description ? {} : {description: member.description || ''}),
+    ...(body && body !== item.body ? {body, height: BODY_HEIGHTS[body]} : {})});
+  renderPanels();
+  if (!member.master) { toast(t('{name} has no picture in Showrunner yet: only the name and the description were taken.', {name: member.name}), 'error'); return; }
+  try {
+    const picture = await fetch(showrunner.fileUrl(state.scene.link.production, member.master));
+    if (!picture.ok) throw new Error(t('The picture of {name} could not be read.', {name: member.name}));
+    const blob = await picture.blob();
+    const file = new File([blob], `cast.${({'image/jpeg': 'jpg', 'image/webp': 'webp'})[blob.type] || 'png'}`, {type: blob.type || 'image/png'});
+    await save();
+    const given = await api.castPhoto(state.scene.id, item.id, file, member.name || '', body, paint);
+    const fresh = await api.scene(state.scene.id);
+    adoptServerScene(fresh.scene);
+    if (given.job) { state.jobs.push(given.job); renderJobs(); pollJobs(); }
+    toast(given.job ? t('{name}: photo given. Her look on the 3D figure takes a moment.', {name: member.name}) : t('{name}: photo given. The realistic picture will draw this person.', {name: member.name}));
+  } catch (error) { fail(error); }
+}
+
+// Figures that Deepy laid out for someone of the cast (their cast field) and have no photo yet: they get it by themselves
+async function castToFigures() {
+  for (const member of castPeople()) {
+    const figure = state.scene?.objects.find((item) => item.type === 'figure' && item.cast === member.id && !item.photo);
+    if (figure && member.master) await playAs(figure, member);
+  }
+}
+
+// Showrunner's cast beside the set: who is in it, and who can be put in it
+function castSection() {
+  const people = castPeople();
+  if (!people.length) return null;
+  const shot = state.sr.production.shots?.find((entry) => entry.id === state.scene.link?.shot);
+  const inShot = new Set(shot?.cast || []);
+  const look = h('input', {type: 'checkbox', checked: castLook(), onchange: () => localStorage.setItem('previs3d:cast-look', look.checked ? '1' : '0')});
+  const row = (member) => {
+    const figure = state.scene.objects.find((item) => item.type === 'figure' && item.cast === member.id);
+    const free = state.scene.objects.filter((item) => item.type === 'figure' && !item.cast);
+    const put = (event) => popover(event.currentTarget, [[t('A new figure'), () => {
+      addObject('figure');
+      const added = findSelection();
+      if (added?.type === 'figure') playAs(added, member);
+    }], ...free.map((item) => [t('It is «{name}»', {name: item.name}), () => playAs(item, member)])]);
+    return h('div', {class: 'cast-row'}, member.master ? h('img', {src: showrunner.fileUrl(state.scene.link.production, member.master), alt: ''}) : h('span', {class: 'cast-none'}, '?'),
+      h('span', {class: 'cast-name', title: member.description || ''}, member.name, inShot.has(member.id) ? h('em', {}, ` · ${t('in this shot')}`) : null),
+      figure ? h('button', {class: 'plain small', type: 'button', onclick: () => select({kind: 'object', id: figure.id})}, t('In the set')) : h('button', {class: 'plain small', type: 'button', onclick: put}, t('Put in the set…')),
+      figure ? h('button', {class: 'plain small', type: 'button', title: t('Take the picture and the words again from Showrunner'), onclick: () => playAs(figure, member)}, '↻') : null);
+  };
+  return h('div', {class: 'section'}, h('h2', {}, t('The cast of «{title}»', {title: state.sr.production.title || ''})), [...people].sort((a, b) => inShot.has(b.id) - inShot.has(a.id)).map(row),
+    h('label', {class: 'check', title: t('A realistic body painted from the photo (SAM 3D Body and Qwen Image 2.1)')}, look, t('With their look in 3D')));
 }
 
 // once Deepy has laid out the set: the photos to the figures named so
@@ -2145,6 +2408,25 @@ const PERSON_SEATS = [[W('cadira|silla|chair'), ['chair']], [W('sofà|sofa|couch
   [W('tamboret|taburete|stool'), ['stool']], [W('banc|banco|bench'), ['bench']], [W('llit|cama|bed'), ['bed']], [W('gandula|tumbona|lounger'), ['lounger']]];
 const SEATED = ['chair', 'sofa', 'armchair', 'stool', 'bench', 'lounger', 'pouf'];
 
+// v313: a box that is a sofa by its name alone is a seat too (its shape is not written, only drawn)
+const asSeat = (target) => (target && !target.shape && target.type === 'box' ? {...target, shape: shapeFor(target)} : target);
+
+// The seat a figure is on or beside (less than a step from it), if any
+function seatBeside(item) {
+  const near = state.scene.objects.map(asSeat).filter((entry) => SEATED.includes(entry.shape) && (entry.level || 0) === (item.level || 0)).map((entry) => {
+    const turn = (entry.rotation?.[1] || 0) * Math.PI / 180, dx = item.position[0] - entry.position[0], dz = item.position[2] - entry.position[2];
+    const across = Math.abs(dx * Math.cos(turn) - dz * Math.sin(turn)) - (entry.size?.w || 0.5) * (entry.scale?.[0] || 1) / 2;
+    const along = Math.abs(dx * Math.sin(turn) + dz * Math.cos(turn)) - (entry.size?.d || 0.5) * (entry.scale?.[2] || 1) / 2;
+    return {entry, away: Math.hypot(Math.max(0, across), Math.max(0, along)), slide: dx * Math.cos(turn) - dz * Math.sin(turn), turn};
+  }).filter((found) => found.away < 0.6).sort((a, b) => a.away - b.away)[0];
+  if (!near) return null;
+  const place = personOn(near.entry, {height: item.height, pose: 'sit'});
+  // on a long seat she stays where she was along it, within its arms
+  const free = Math.max(0, (near.entry.size?.w || 0.5) * (near.entry.scale?.[0] || 1) / 2 - 0.42);
+  const slide = Math.max(-free, Math.min(free, near.slide));
+  return {...place, position: [round(place.position[0] + Math.cos(near.turn) * slide, 3), place.position[1], round(place.position[2] - Math.sin(near.turn) * slide, 3)]};
+}
+
 // The top of a seat or a bed, from how furniture.js builds it
 function seatHeight(target) {
   const {h, d} = target.size || {h: 0.9, d: 0.5};
@@ -2165,7 +2447,9 @@ function personOn(target, person) {
     const [x, z] = along(0);
     return {position: [x, floor, z], rotation: [0, round(((target.rotation?.[1] || 0) + 180 + 540) % 360 - 180, 1), 0], pose: 'lying', lift: round(seatHeight(target) + 0.01, 3)};
   }
-  const [x, z] = along(-d / 2 + Math.min(0.2, d * 0.35));  // the hips over the back of the seat, the thighs along it
+  // the hips over the back of the seat, the thighs along it; on a deep one (a sofa) further forward, or the lower legs would go through it
+  const thigh = 0.25 * (person.height || 1.7);
+  const [x, z] = along(Math.max(-d / 2 + Math.min(0.2, d * 0.35), d / 2 + 0.07 - thigh));
   const natural = 0.255 * (person.height || 1.7);  // the seat of the mannequin sitting, its feet on the floor
   return {position: [x, floor, z], rotation: [0, round(target.rotation?.[1] || 0, 1), 0], pose: 'sit', lift: round(Math.max(0, seatHeight(target) - natural), 3)};
 }
@@ -2599,6 +2883,7 @@ function characterDialog(item) {
       pollJobs();
       const done = await waitForJob(job.id);
       if (done.status !== 'done' || !done.result?.views) throw new Error(done.error || t('The turnaround video could not be made.'));
+      if (done.result.back_and_forth) toast(t('The video turned back halfway instead of going all the way round: the side views may repeat. Make it again, or try another video model.'), 'error');  // v303
       const views = done.result.views;
       for (let index = 1; index < 4; index++) {
         const blob = await (await fetch(api.fileUrl(state.scene.id, views[index]))).blob();
@@ -2772,6 +3057,7 @@ function scanDialog() {
       orbit.picks = orbit.picks.filter((pick) => !(pick.frame >= 0));  // a new video: its frames instead of the old video's
       showVideo(done.result.video);
       grogScene.value = 'outdoor';
+      if (done.result.back_and_forth) toast(t('The video turned back halfway instead of going all the way round: the side views may repeat. Make it again, or try another video model.'), 'error');  // v303
       await addPicks(done.result.views || []);
     } catch (error) { orbitNote.textContent = ''; fail(error); }
     orbitButton.disabled = false;
@@ -2828,7 +3114,7 @@ function scanDialog() {
 
 // A room from real photos: Deepy rebuilds it in clay (walls, doors, windows and the furniture as clay shapes), beside the rooms already
 // there, with a camera matched to the first photo and the photo over it to trace on.
-function roomFromPhotosDialog() {
+function roomFromPhotosDialog(given = [], roomName = '') {  // v311: the pictures of a Showrunner place, given
   const files = h('input', {type: 'file', multiple: true, accept: 'image/*'});
   const plan = h('input', {type: 'file', accept: 'image/*'});
   // For each photo, where it was taken from and what it faces: this is what keeps Deepy from swapping one wall for another.
@@ -2843,8 +3129,14 @@ function roomFromPhotosDialog() {
       return h('label', {class: 'photo-caption'}, thumb, h('span', {}, t('Photo {n}, taken (optional)', {n: index + 1})), input);
     }));
   });
+  if (given.length) {
+    const box = new DataTransfer();
+    for (const file of given) box.items.add(file);
+    files.files = box.files;
+    files.dispatchEvent(new Event('change'));
+  }
   const rooms = sceneRooms();
-  const name = h('input', {type: 'text', value: state.soloRoom || state.activeRoom || '', list: 'photo-room-names', placeholder: t('Living room, kitchen, bedroom 1…')});
+  const name = h('input', {type: 'text', value: roomName || state.soloRoom || state.activeRoom || '', list: 'photo-room-names', placeholder: t('Living room, kitchen, bedroom 1…')});
   const level = h('select', {}, sceneLevels().map((entry) => h('option', {value: entry.id, selected: currentLevel() === entry.id}, levelName(entry))));
   const what = h('select', {}, h('option', {value: ''}, t('Walls, doors, windows and furniture')), h('option', {value: '1'}, t('Only walls, doors and windows')));
   const notes = h('textarea', {rows: 2, placeholder: t('Optional: what Deepy should know (the room is 4 x 5 m, the bed is 1.60, the window looks onto the garden…)')});
@@ -6022,10 +6314,11 @@ function renderFrames() {
     strip.append(h('div', {class: 'frame'},
       h('div', {class: 'pics'},
         h('img', {src, alt: real ? t('Realistic picture of {label}', {label: frame.label}) : t('Clay frame {label}', {label: frame.label}), onclick: () => compareDialog(frame)}),
-        h('span', {class: `tag${real ? ' real' : ''}`}, real ? (frame.realistic.length > 1 ? t('Realistic {count}', {count: frame.realistic.length}) : t('Realistic')) : t('Clay'))),
+        h('span', {class: `tag${real ? ' real' : ''}`}, real && drawnAs(frame, real) ? t('Drawing') : real ? (frame.realistic.length > 1 ? t('Realistic {count}', {count: frame.realistic.length}) : t('Realistic')) : t('Clay'))),
       h('div', {class: 'meta'},
         h('span', {class: 'label', title: frame.label}, frame.label),
         h('button', {disabled: working, title: t('Make a realistic picture of this frame'), onclick: () => realisticDialog(frame)}, working ? t('Painting…') : t('Realistic')),
+        h('button', {disabled: working, title: t('Draw this frame: anime, comic, watercolour…'), onclick: () => drawDialog(frame)}, t('Drawing')),
         h('button', {title: t('Send to the Showrunner shot as its start or end picture'), onclick: (event) => sendMenu(event, frame)}, t('Send')),
         h('button', {title: t('More'), onclick: (event) => frameMenu(event, frame)}, '…'))));
   }
@@ -6044,6 +6337,7 @@ function popover(anchor, items) {
 function frameMenu(event, frame) {
   popover(event.currentTarget, [
     [t('Compare clay and realistic'), () => compareDialog(frame)],
+    [t('A moving shot from this frame…'), () => filmDialog(frame.id)],
     [t('Put the set back as in this frame'), () => restoreFrame(frame)],
     [t('Download the clay frame'), () => download(frame.clay)],
     [t('Download the depth map'), () => download(frame.depth), !frame.depth],
@@ -6052,15 +6346,428 @@ function frameMenu(event, frame) {
   ]);
 }
 
+// v306 (from the article the user shared: look for what is wrong): the shot checked before it is made realistic (stage.reviewShot)
+const JOINT_WORDS = () => ({head: t('the head'), l_wrist: t('the left hand'), r_wrist: t('the right hand'), l_elbow: t('the left elbow'), r_elbow: t('the right elbow'),
+  l_knee: t('the left knee'), r_knee: t('the right knee'), l_ankle: t('the left foot'), r_ankle: t('the right foot')});
+function issueText(issue) {
+  const who = issue.name;
+  switch (issue.kind) {
+    case 'floats': return t('{who} floats {cm} cm above what is under it', {who, cm: issue.cm});
+    case 'sinks': return t('{who} sinks {cm} cm into what is under it', {who, cm: issue.cm});
+    case 'inside': return t('{who}: {part} goes into «{object}»', {who, part: JOINT_WORDS()[issue.joint] || issue.joint, object: issue.object});
+    case 'head_cut': return t('{who}: the top of the frame cuts the head', {who});
+    case 'cut_knees': return t('{who}: the bottom of the frame cuts at the knees (frame a little higher or lower)', {who});
+    case 'cut_ankles': return t('{who}: the bottom of the frame cuts at the ankles (show the feet or frame higher)', {who});
+    case 'half_out': return t('{who} is half out of the frame at one side', {who});
+    case 'hidden': return t('{who}: the head is hidden behind «{object}»', {who, object: issue.object || t('something')});
+    default: return who;
+  }
+}
+
+async function shotCheckDialog(camera) {
+  const issues = stage.reviewShot(camera.id);
+  let shot = '';
+  try {
+    const clay = (await stage.capture(camera.id, 960)).clay;
+    shot = clay instanceof Blob ? URL.createObjectURL(clay) : clay;
+  } catch (error) { console.warn('Previs 3D: the shot could not be drawn', error); }
+  const inside = (value) => Math.min(0.97, Math.max(0.03, value));  // a mark of something out of the frame stays at its edge
+  const marks = h('div', {style: 'position:absolute;inset:0;pointer-events:none'}, ...issues.map((issue, index) => h('div', {
+    style: `position:absolute;left:calc(${inside(issue.x) * 100}% - 18px);top:calc(${inside(issue.y) * 100}% - 18px);width:36px;height:36px;border:3px solid #ff3b30;border-radius:50%;`
+      + 'color:#fff;font:700 13px sans-serif;display:flex;align-items:center;justify-content:center;text-shadow:0 0 3px #000'}, String(index + 1))));
+  const picture = shot ? h('div', {style: 'position:relative;margin-bottom:8px'}, h('img', {src: shot, alt: '', style: 'width:100%;display:block;border-radius:6px'}), marks) : null;
+  const list = issues.length ? h('ol', {class: 'review-list'}, ...issues.map((issue) => h('li', {}, h('button', {type: 'button', class: 'link', onclick: () => {
+    closeDialog();
+    if (findObject(issue.id)) select({kind: 'object', id: issue.id});
+  }}, issueText(issue))))) : h('p', {class: 'note'}, t('Nothing to fix: every figure stands on something, nothing goes into the furniture and the frame cuts no one badly.'));
+  const dialog = openDialog(h('h3', {}, t('Check the shot: {name}', {name: camera.name})), picture, list,
+    issues.length ? h('p', {class: 'note'}, t('Click a line to select that figure. Some may be on purpose (a hand resting inside a cushion, a close-up that crops the head).')) : null,
+    h('div', {class: 'buttons'}, h('button', {type: 'button', class: 'primary', onclick: closeDialog}, t('Close'))));
+  if (shot.startsWith('blob:')) dialog.addEventListener('close', () => URL.revokeObjectURL(shot), {once: true});
+}
+
+// v308 (the article: «a badly drawn red circle … give me B with only that changed»): paint over the part to redo, say what is wrong
+function fixRegionDialog(frame, version) {
+  const picture = h('img', {src: api.fileUrl(state.scene.id, frame.realistic[version]), alt: '', style: 'width:100%;display:block;border-radius:6px;user-select:none', draggable: false});
+  const canvas = h('canvas', {style: 'position:absolute;inset:0;width:100%;height:100%;opacity:0.5;cursor:crosshair;touch-action:none'});
+  const board = h('div', {style: 'position:relative'}, picture, canvas);
+  let brush = 40, erasing = false, drawing = false, painted = false;
+  picture.addEventListener('load', () => {
+    const scale = Math.min(1, 1600 / Math.max(picture.naturalWidth, picture.naturalHeight));
+    canvas.width = Math.round(picture.naturalWidth * scale);
+    canvas.height = Math.round(picture.naturalHeight * scale);
+  }, {once: true});
+  const paint = (event) => {
+    const box = canvas.getBoundingClientRect();
+    const x = (event.clientX - box.left) * canvas.width / box.width, y = (event.clientY - box.top) * canvas.height / box.height;
+    const context = canvas.getContext('2d');
+    context.globalCompositeOperation = erasing ? 'destination-out' : 'source-over';
+    context.fillStyle = '#ff3b30';
+    context.beginPath();
+    context.arc(x, y, brush * canvas.width / box.width / 2, 0, Math.PI * 2);
+    context.fill();
+    if (!erasing) painted = true;
+  };
+  canvas.addEventListener('pointerdown', (event) => { drawing = true; canvas.setPointerCapture(event.pointerId); paint(event); });
+  canvas.addEventListener('pointermove', (event) => { if (drawing) paint(event); });
+  canvas.addEventListener('pointerup', () => { drawing = false; });
+  const text = h('textarea', {class: 'field', rows: 2, placeholder: t('What is wrong there, or how it should be: «this hand has six fingers», «the painting is a seascape»…')});
+  const reference = h('input', {type: 'file', accept: 'image/*'});
+  const eraser = h('button', {type: 'button', class: 'plain small', onclick: () => { erasing = !erasing; eraser.classList.toggle('on', erasing); }}, t('Eraser'));
+  const go = async (button) => {
+    if (!painted) { toast(t('Paint over the part to redo first.'), 'error'); return; }
+    if (!text.value.trim()) { toast(t('Say what is wrong there, or how it should be.'), 'error'); return; }
+    button.disabled = true;
+    // the mask: white where painted, black elsewhere
+    const mask = document.createElement('canvas');
+    mask.width = canvas.width; mask.height = canvas.height;
+    const context = mask.getContext('2d');
+    context.fillStyle = '#000'; context.fillRect(0, 0, mask.width, mask.height);
+    const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    const out = context.getImageData(0, 0, mask.width, mask.height);
+    for (let i = 3; i < pixels.data.length; i += 4) if (pixels.data[i] > 20) out.data[i - 3] = out.data[i - 2] = out.data[i - 1] = 255;
+    context.putImageData(out, 0, 0);
+    const blob = await new Promise((resolve) => mask.toBlob(resolve, 'image/png'));
+    try {
+      const job = await api.fixRegion(state.scene.id, frame.id, version, new File([blob], 'mask.png', {type: 'image/png'}), text.value.trim(), reference.files?.[0] || null);
+      state.jobs.push(job); renderJobs(); pollJobs();
+      closeDialog();
+      toast(t('Redoing only the painted part…'));
+      const done = await waitForJob(job.id);
+      if (done.status !== 'done') throw new Error(done.error || t('It could not be redone.'));
+      const fresh = await api.scene(state.scene.id);
+      state.frames = fresh.frames;
+      renderFrames();
+      compareDialog(state.frames.find((entry) => entry.id === frame.id) || frame);
+    } catch (error) { fail(error); button.disabled = false; }
+  };
+  openDialog(h('h3', {}, t('Fix only this')),
+    h('p', {class: 'note'}, t('Paint over the part that is wrong (a little beyond it). Only that part is redone; the rest of the picture stays exactly as it is, and the new version can be compared with the slider.')),
+    board,
+    h('div', {class: 'row', style: 'gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0'},
+      h('span', {class: 'note'}, t('Brush')), h('input', {type: 'range', min: 8, max: 160, value: brush, oninput: (event) => { brush = +event.target.value; }}),
+      eraser, h('button', {type: 'button', class: 'plain small', onclick: () => { canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height); painted = false; }}, t('Clear'))),
+    fieldRow(t('What is wrong'), text),
+    fieldRow(t('How it should look (optional)'), reference, t('A photo of the right thing: only how it looks is taken from it')),
+    h('div', {class: 'buttons'}, h('button', {type: 'button', class: 'plain', onclick: closeDialog}, t('Cancel')),
+      h('button', {type: 'button', class: 'primary', onclick: (event) => go(event.currentTarget)}, t('Redo only this'))));
+}
+
+// v307 (the article's «independent reviewer»): a realistic picture compared with its clay by SAM 3 (service.check_realistic)
+async function checkRealisticDialog(frame, version) {
+  let job;
+  try { job = await api.checkRealistic(state.scene.id, frame.id, version); } catch (error) { fail(error); return; }
+  state.jobs.push(job); renderJobs(); pollJobs();
+  openDialog(h('h3', {}, t('Check it')), h('p', {class: 'note'}, t('SAM 3 looks for the people and the main objects in the realistic picture (the first time it downloads it)…')));
+  const done = await waitForJob(job.id);
+  if (done.status !== 'done') { closeDialog(); fail(new Error(done.error || t('The check could not be done.'))); return; }
+  const result = done.result;
+  const words = (issue) => issue.kind === 'missing_person' ? t('{name} is missing or moved', {name: issue.name})
+    : issue.kind === 'extra_person' ? t('A person who is not in the set') : t('«{name}» is missing or changed', {name: issue.name});
+  const boxes = h('div', {style: 'position:absolute;inset:0;pointer-events:none'}, ...result.issues.map((issue, index) => h('div', {
+    style: `position:absolute;left:${issue.box[0] * 100}%;top:${issue.box[1] * 100}%;width:${(issue.box[2] - issue.box[0]) * 100}%;height:${(issue.box[3] - issue.box[1]) * 100}%;`
+      + 'border:3px solid #ff3b30;border-radius:4px;color:#fff;font:700 14px sans-serif;text-shadow:0 0 3px #000;padding:2px 5px'}, String(index + 1))));
+  openDialog(h('h3', {}, t('Check it')),
+    h('div', {style: 'position:relative;margin-bottom:8px'}, h('img', {src: api.fileUrl(state.scene.id, result.picture), alt: '', style: 'width:100%;display:block;border-radius:6px'}), boxes),
+    h('p', {class: 'note'}, t('{people} people in the picture, {figures} figures in the set.', {people: result.people, figures: result.figures})),
+    result.issues.length ? h('ol', {class: 'review-list'}, ...result.issues.map((issue) => h('li', {}, words(issue))))
+      : h('p', {}, t('Everything is there: every figure has its person and every large object is in its place.')),
+    result.issues.length ? h('p', {class: 'note'}, t('To fix it: «Make another version», «Review object by object», or «Respect the positions» in «Make it realistic».')) : null,
+    h('div', {class: 'buttons'}, h('button', {type: 'button', class: 'primary', onclick: closeDialog}, t('Close'))));
+}
+
+// v305 (Storyboarder's idea): every frame on A4 pages, as a PDF to pass round (service.storyboard)
+function storyboardDialog() {
+  if (!state.scene) return;
+  if (!state.frames?.length) { toast(t('Capture some frames first.'), 'error'); return; }
+  let which = 'both', columns = 3;
+  const chips = (values, get, set) => {
+    const row = h('div', {class: 'chips'});
+    const draw = () => row.replaceChildren(...values.map(([value, label]) => h('button', {type: 'button', class: get() === value ? 'on' : '', onclick: () => { set(value); draw(); }}, label)));
+    draw();
+    return row;
+  };
+  openDialog(h('h3', {}, t('Storyboard')),
+    h('p', {class: 'note'}, t('Every frame on A4 pages, in order and numbered, with its shot, lens, camera height, the people in it and the camera’s notes (write them in the camera’s «Shot» and «Notes»).')),
+    fieldRow(t('Picture'), chips([['both', t('Realistic, with the clay in a corner')], ['realistic', t('Realistic')], ['clay', t('Clay')]], () => which, (value) => { which = value; })),
+    fieldRow(t('Per row'), chips([[2, '2'], [3, '3'], [4, '4']], () => columns, (value) => { columns = value; })),
+    h('div', {class: 'buttons'}, h('button', {type: 'button', class: 'plain', onclick: closeDialog}, t('Cancel')),
+      h('button', {type: 'button', class: 'primary', onclick: () => {
+        const link = h('a', {href: `./api/scenes/${state.scene.id}/storyboard?which=${which}&columns=${columns}&t=${Date.now()}`, download: ''});
+        document.body.append(link); link.click(); link.remove(); closeDialog();
+        toast(t('Making the storyboard…'));
+      }}, t('Download the PDF'))));
+}
+
+// v310: the studio's buttons: the thing alone, its room, or (with nothing selected) the whole set. Scans stay out (they are places, not things).
+function studioRow(item) {
+  const shown = (one) => one.type !== 'scan' && !one.hidden_in_frames;
+  const room = String(item?.room || '').trim();
+  const inRoom = room ? state.scene.objects.filter((one) => shown(one) && one.room === room && (one.level || 0) === (item.level || 0)) : [];
+  return fieldRow(t('Object studio'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    item ? h('button', {class: 'plain small', type: 'button', onclick: () => studioDialog(item)}, t('Open the studio…')) : null,
+    inRoom.length > 1 ? h('button', {class: 'plain small', type: 'button', onclick: () => studioDialog({name: room, items: inRoom})}, t('Its whole room…')) : null,
+    item ? null : h('button', {class: 'plain small', type: 'button', onclick: () => studioDialog({name: state.scene.title || t('The set'), items: state.scene.objects.filter(shown)})}, t('The whole set…'))),
+  t('Alone on a backdrop: every side and from above; as it is, clay or wireframe; pictures to save'));
+}
+
+// v312: a moving shot of the clay (motion.js, stage.film): from a captured frame to another, or a camera move from one frame. It gives a clay
+// video and its depth map, which H3 follows to make the realistic one; any other model that takes a guide video can use them too.
+const MOVE_LABELS = () => ({still: t('The camera does not move'), in: t('Comes closer'), out: t('Goes back'), left: t('Slides to the left'), right: t('Slides to the right'),
+  orbit_left: t('Goes round to the left'), orbit_right: t('Goes round to the right'), up: t('Rises'), pan_left: t('Turns to the left'), pan_right: t('Turns to the right')});
+
+function filmSize(long) {  // the frame's shape in multiples of 16, as large as a 16:9 of this width
+  const aspect = {'16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3, '3:4': 3 / 4, '21:9': 21 / 9}[state.scene.aspect] || 16 / 9;
+  const area = long * long * 9 / 16;
+  const even = (value) => Math.max(64, Math.round(value / 16) * 16);
+  return {width: even(Math.sqrt(area * aspect)), height: even(Math.sqrt(area / aspect))};
+}
+
+async function filmDialog(firstId = '') {
+  if (!state.scene) return;
+  const scene = state.scene.id;
+  const usable = state.frames.filter((frame) => frame.snapshot?.objects && frameCamera(frame));
+  if (!usable.length) { toast(t('Capture a frame first: a moving shot starts from it.'), 'error'); return; }
+  const from = usable.find((frame) => frame.id === firstId) || usable[Math.max(0, usable.length - 2)];
+  const plan = {slow: 1, via: new Set(), from: from.id, to: usable[usable.length - 1] !== from ? usable[usable.length - 1].id : 'move:in', count: 124, walk: true, amount: 1};
+  const canvas = h('canvas', {width: 640, height: 360});
+  const status = h('p', {class: 'note'}, t('Press «Preview» to see it move.'));
+  const bar = h('progress', {max: 1, value: 0, hidden: true});
+  const list = h('div', {});
+  let running = 0, closed = false, playing = 0;
+
+  const names = (selected, extra = []) => h('select', {}, extra, usable.map((frame) => h('option', {value: frame.id, selected: frame.id === selected}, frame.label)));
+  const start = names(plan.from);
+  const end = h('select', {}, h('optgroup', {label: t('To another captured frame')}, usable.map((frame) => h('option', {value: frame.id, selected: frame.id === plan.to}, frame.label))),
+    h('optgroup', {label: t('Only the camera moves')}, CAMERA_MOVES.map((move) => h('option', {value: `move:${move}`, selected: plan.to === `move:${move}`}, MOVE_LABELS()[move]))));
+  const length = h('select', {onchange: () => { plan.count = +length.value; }}, LENGTHS.map((count) => h('option', {value: count, selected: count === plan.count}, t('{seconds} seconds', {seconds: (count / FPS).toFixed(1)}))));
+  const walk = h('input', {type: 'checkbox', checked: true, onchange: () => { plan.walk = walk.checked; }});
+  const slow = h('input', {type: 'checkbox', onchange: () => { plan.slow = slow.checked ? 2 : 1; }});
+  // the motions of the figures that copy a video (as the figures are now: no new capture is needed after changing their speed)
+  const clipsOf = async (list) => {
+    const clips = new Map();
+    for (const key of list) for (const one of key.objects) if (one.type === 'figure' && one.moves && !clips.has(one.moves)) clips.set(one.moves, await motionClip(one.moves));
+    for (const key of list) for (const one of key.objects) if (one.type === 'figure' && one.face_moves && !clips.has(one.face_moves)) clips.set(one.face_moves, await motionClip(one.face_moves));
+    return clips;
+  };
+  const amount = slider(1, 0.3, 2, 0.05, (value) => { plan.amount = value; });
+  const amountRow = fieldRow(t('How much'), amount);
+  // frames on the way (round a table, through a door), in the order they were captured
+  const via = h('div', {class: 'chips'});
+  const viaRow = fieldRow(t('Passing by'), via, t('Frames on the way, in the order you captured them: for example, to go round a table'));
+  const drawVia = () => {
+    const others = plan.to.startsWith('move:') ? [] : usable.filter((frame) => frame.id !== plan.from && frame.id !== plan.to);
+    viaRow.hidden = !others.length;
+    via.replaceChildren(...others.map((frame) => h('button', {type: 'button', class: plan.via.has(frame.id) ? 'on' : '', 'aria-pressed': String(plan.via.has(frame.id)), onclick: () => {
+      if (!plan.via.delete(frame.id)) plan.via.add(frame.id);
+      drawVia();
+    }}, frame.label)));
+  };
+  const sync = () => { plan.from = start.value; plan.to = end.value; drawVia(); amountRow.hidden = !plan.to.startsWith('move:') || plan.to === 'move:still'; };
+  start.addEventListener('change', sync);
+  end.addEventListener('change', sync);
+  sync();
+
+  const keys = () => {
+    const first = usable.find((frame) => frame.id === plan.from);
+    const a = {objects: withMoves(first.snapshot.objects), camera: frameCamera(first)};
+    if (plan.to.startsWith('move:')) return {first, last: null, keys: [a, {objects: a.objects, camera: movedCamera(a.camera, plan.to.slice(5), plan.amount)}]};
+    const last = usable.find((frame) => frame.id === plan.to);
+    if (last === first) return null;
+    return {first, last, keys: [a, ...usable.filter((frame) => plan.via.has(frame.id) && frame !== first && frame !== last), last]
+      .map((frame) => (frame === a ? a : {objects: withMoves(frame.snapshot.objects), camera: frameCamera(frame)}))};
+  };
+  const ready = () => {
+    const made = keys();
+    if (!made) toast(t('Choose two different frames, or a camera move.'), 'error');
+    return made;
+  };
+
+  const preview = h('button', {class: 'plain', type: 'button', onclick: async () => {
+    if (running) { running = 0; return; }
+    const made = ready();
+    if (!made) return;
+    const turn = running = Date.now();
+    let path;
+    try { path = shotPath(made.keys, plan.count, {walk: plan.walk, slow: plan.slow, clips: await clipsOf(made.keys)}); } catch (error) { running = 0; fail(error); return; }
+    const {width, height} = filmSize(480);
+    const pictures = [];
+    const step = 3;  // eight pictures a second are enough to judge it
+    const frames = Array.from({length: Math.ceil(plan.count / step)}, (_, index) => Math.min(plan.count - 1, index * step));
+    preview.textContent = t('Stop');
+    make.disabled = true;
+    bar.hidden = false;
+    clearInterval(playing);
+    Object.assign(canvas, {width, height});
+    const context = canvas.getContext('2d');
+    try {
+      await stage.film(path, {width, height, frames, depth: false, stopped: () => closed || running !== turn, onFrame: async (index, clay) => {
+        const picture = await createImageBitmap(clay);
+        pictures.push(picture);
+        context.drawImage(picture, 0, 0);
+        bar.value = pictures.length / frames.length;
+      }});
+      let shown = 0;
+      if (!closed && pictures.length > 1) playing = setInterval(() => { context.drawImage(pictures[shown], 0, 0); shown = (shown + 1) % pictures.length; }, 1000 * step / FPS);
+      status.textContent = t('This is how it moves. If you like it, press «Make the shot».');
+    } catch (error) { fail(error); }
+    running = 0;
+    bar.hidden = true;
+    make.disabled = false;
+    preview.textContent = t('Preview');
+  }}, t('Preview'));
+
+  const make = h('button', {class: 'primary', type: 'button', onclick: async () => {
+    if (running) { running = 0; return; }
+    const made = ready();
+    if (!made) return;
+    const turn = running = Date.now();
+    let path;
+    try { path = shotPath(made.keys, plan.count, {walk: plan.walk, slow: plan.slow, clips: await clipsOf(made.keys)}); } catch (error) { running = 0; fail(error); return; }
+    clearInterval(playing);
+    preview.disabled = true;
+    make.textContent = t('Stop');
+    bar.hidden = false;
+    let take = null;
+    try {
+      const a = path.at(0).camera, b = path.at(plan.count - 1).camera;
+      take = await api.beginTake(scene, {label: made.last ? `${made.first.label} → ${made.last.label}` : `${made.first.label}: ${MOVE_LABELS()[plan.to.slice(5)]}`, count: plan.count, fps: FPS,
+        slow: plan.slow, first: made.first.id, last: made.last?.id || '', camera: moveWords(a, b)});
+      let waiting = [], sending = Promise.resolve(), drawn = 0;
+      const flush = () => { const files = waiting; waiting = []; if (files.length) sending = sending.then(() => api.takeFrames(scene, take.id, files)); return sending; };
+      const {width, height} = filmSize(1280);
+      Object.assign(canvas, {width, height});
+      const context = canvas.getContext('2d');
+      const whole = await stage.film(path, {width, height, stopped: () => closed || running !== turn, onFrame: async (index, clay, depth) => {
+        waiting.push(new File([clay], `clay_${index}.jpg`), new File([depth], `depth_${index}.jpg`));
+        if (waiting.length >= 24) await flush();
+        context.drawImage(await createImageBitmap(clay), 0, 0);
+        bar.value = ++drawn / plan.count;
+        status.textContent = t('Drawing frame {n} of {count}', {n: drawn, count: plan.count});
+      }});
+      if (!whole) { await api.removeTake(scene, take.id); status.textContent = t('Stopped.'); }
+      else {
+        await flush();
+        status.textContent = t('Joining the frames…');
+        await api.finishTake(scene, take.id);
+        status.textContent = t('Done: it is below, with its depth map.');
+        await renderTakes();
+      }
+    } catch (error) {
+      fail(error);
+      if (take) api.removeTake(scene, take.id).catch(() => {});
+    }
+    running = 0;
+    bar.hidden = true;
+    preview.disabled = false;
+    make.textContent = t('Make the shot');
+  }}, t('Make the shot'));
+
+  const save = (path, name) => h('a', {class: 'plain small', href: api.fileUrl(scene, path), download: name}, t('Download'));
+  const renderTakes = async () => {
+    let takes = [];
+    try { takes = (await api.takes(scene)).takes; } catch (error) { fail(error); }
+    list.replaceChildren(...takes.map((take) => h('div', {class: 'take'},
+      h('div', {class: 'ref-head'}, h('strong', {}, `${take.label} · ${(take.count / take.fps).toFixed(1)} s${take.slow > 1 ? ` · ${t('slow motion')}` : ''}`), h('button', {class: 'plain small danger', type: 'button', onclick: async () => {
+        if (!window.confirm(t('Delete this shot and its videos?'))) return;
+        try { await api.removeTake(scene, take.id); await renderTakes(); } catch (error) { fail(error); }
+      }}, t('Delete'))),
+      h('div', {class: 'take-videos'},
+        [...take.videos].reverse().map((video) => h('div', {}, h('video', {src: api.fileUrl(scene, video.path), controls: true, loop: true, preload: 'metadata'}),
+          h('div', {class: 'actions'}, h('span', {class: 'note'}, `${t('Realistic')} · ${video.size}`), save(video.path, `${take.id}_realistic.mp4`)))),
+        [['clay', t('Clay')], ['depth', t('Depth map')]].filter(([key]) => take[key]).map(([key, label]) => h('div', {}, h('video', {src: api.fileUrl(scene, take[key]), controls: true, loop: true, preload: 'metadata'}),
+          h('div', {class: 'actions'}, h('span', {class: 'note'}, label), save(take[key], `${take.id}_${key}.mp4`))))),
+      h('div', {class: 'actions'}, h('button', {class: 'plain', type: 'button', onclick: () => realForm(take)}, t('Make it realistic with H3…'))))));
+  };
+
+  const realForm = (take) => {
+    if (running) { toast(t('Wait for the shot to be drawn, or stop it.')); return; }
+    clearInterval(playing);
+    const pictureOf = (id) => { const frame = state.frames.find((entry) => entry.id === id); return frame?.realistic?.[frame.realistic.length - 1] || ''; };
+    const first = pictureOf(take.first), last = pictureOf(take.last);
+    // v316: drawn when its first picture is a drawing. A shot cannot begin as one thing and end as another
+    const styleOf = (id, path) => drawnAs(state.frames.find((entry) => entry.id === id), path);
+    const firstStyle = first ? styleOf(take.first, first) : last ? styleOf(take.last, last) : '';
+    const mixed = Boolean(first && last && styleOf(take.first, first) !== styleOf(take.last, last));
+    const look = h('select', {}, [['', t('Realistic')], ...Object.entries(DRAW_STYLES())].map(([value, label]) => h('option', {value, selected: value === firstStyle}, label)));
+    const useLast = h('input', {type: 'checkbox', checked: Boolean(last) && !mixed});
+    const text = h('textarea', {class: 'field', style: 'min-height:70px', placeholder: t('What happens and how it looks: a woman crosses the kitchen and stops at the window; morning light')});
+    text.value = state.scene.prompt || '';
+    const sound = h('input', {type: 'text', class: 'field', placeholder: t('Steps on wood, birds outside (optional)')});
+    const quality = h('select', {}, h('option', {value: 'fast'}, t('Fast (8 steps)')), h('option', {value: 'full'}, t('Full (20 steps, slower)')));
+    const faces = state.scene.objects.some((one) => one.type === 'figure' && one.face_moves);
+    const follow = h('select', {}, [['depth', t('The volumes (depth)')], ['lines', t('The fine lines of the clay: close shots, faces that talk')]].map(([value, label]) => h('option', {value, selected: (value === 'lines') === faces}, label)));
+    const size = h('select', {}, h('option', {value: '480p'}, t('480p, to try it')), h('option', {value: '720p'}, '720p'));
+    let strength = 1;
+    openDialog(h('h3', {}, t('Realistic: {label}', {label: take.label})),
+      h('p', {class: 'note'}, t('MiniMax H3 follows the depth map of the shot: the camera, the places and the movement are those of the set.')),
+      h('div', {class: 'preview-pair'}, first ? h('img', {src: api.fileUrl(scene, first), alt: t('Its first frame')}) : null, last ? h('img', {src: api.fileUrl(scene, last), alt: t('Its last frame')}) : null),
+      first ? h('p', {class: 'note'}, t('It starts on the realistic picture of its first frame, and takes its look from it.'))
+        : h('p', {class: 'note warning'}, t('Its first frame has no realistic picture yet: the look will come only from the words. Better make that frame realistic first.')),
+      last ? h('label', {class: 'check'}, useLast, t('End on the realistic picture of its last frame')) : null,
+      mixed ? h('p', {class: 'note warning'}, t('Its first and last pictures are in different styles: draw or paint both the same way to end on the last one.')) : null,
+      fieldRow(t('Style'), look),
+      fieldRow(t('What happens'), text), fieldRow(t('Sound'), sound), fieldRow(t('Quality'), quality), fieldRow(t('Size'), size),
+      fieldRow(t('What it follows'), follow),
+      fieldRow(t('Follow the set'), slider(1, 0.2, 1.5, 0.05, (value) => { strength = value; }), t('Lower: freer shapes. Higher: exactly as in the clay')),
+      h('p', {class: 'note'}, t('The first time, WanGP downloads the model (MiniMax H3 Pruned with its control branch).')),
+      h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: () => filmDialog(take.first)}, t('Back to the shots')),
+        h('button', {class: 'primary', type: 'button', onclick: async (event) => {
+          event.currentTarget.disabled = true;
+          try {
+            const job = await api.filmTake(scene, take.id, {text: text.value.trim(), sound: sound.value.trim(), first, last: last && useLast.checked ? last : '', strength, quality: quality.value, size: size.value, follow: follow.value, style: look.value});
+            state.jobs.push(job);
+            closeDialog();
+            renderJobs();
+            pollJobs();
+          } catch (error) { fail(error); event.target.disabled = false; }
+        }}, t('Make it realistic'))));
+  };
+
+  const dialog = openDialog(h('h3', {}, t('Moving shot')),
+    h('div', {class: 'film'}, h('div', {class: 'film-view'}, canvas, bar, status),
+      h('div', {class: 'film-controls'},
+        fieldRow(t('From'), start), viaRow, fieldRow(t('To'), end), amountRow, fieldRow(t('Length'), length),
+        h('label', {class: 'check'}, walk, t('Whoever changes place walks there')),
+        h('label', {class: 'check', title: t('Filmed at half speed and brought to its own by the realistic step: a shot of 5 seconds gives 2.5. Quick arms and legs come out whole')}, slow, t('Quick action: film it in slow motion')),
+        h('p', {class: 'note'}, t('For people to move, capture a frame, change where they are and their pose, and capture another. The camera also goes from one frame’s to the other’s.')),
+        h('div', {class: 'actions'}, preview, make))),
+    list, h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: closeDialog}, t('Close'))));
+  dialog.addEventListener('close', () => { closed = true; clearInterval(playing); }, {once: true});
+  await renderTakes();
+}
+
+// A captured frame's objects, with the video motions its figures have now
+function withMoves(objects) {
+  const now = new Map(state.scene.objects.map((item) => [item.id, item]));
+  return objects.map((item) => {
+    const own = item.type === 'figure' && now.get(item.id);
+    if (!own || (!own.moves && !item.moves && !own.face_moves && !item.face_moves)) return item;
+    const face = own.face_moves ? {human: own.human, gnm: own.gnm, model: own.model, outfit: own.outfit || item.outfit} : {};
+    return {...item, ...face, ...Object.fromEntries(['moves', 'moves_length', 'moves_from', 'moves_to', 'moves_speed', 'moves_loop', 'moves_travel', 'face_moves', 'face_moves_length', 'face_moves_from', 'face_moves_strength', 'face_moves_head', 'face_moves_body'].map((key) => [key, own[key]]))};
+  });
+}
+
+// The camera a frame was captured from, as it was then
+function frameCamera(frame) {
+  const camera = frame.camera_data || (frame.snapshot?.cameras || []).find((entry) => entry.id === frame.camera);
+  return camera?.position && camera?.target ? {...camera, lens: Number(camera.lens) || 35} : null;
+}
+
 // v300 (the user, after PortraitOrbit and Dessindai): the portrait studio of one figure (studio.js)
+// v310: with a thing, or several ({name, items}: a room, the whole set), the same studio at their size
 function studioDialog(item) {
-  const entry = stage.objects.get(item.id);
-  if (!entry?.node) { toast(t('This figure is not in the set yet.'), 'error'); return; }
-  const host = h('div', {class: 'studio-view'});
-  const studio = new Studio(host, entry.node, {width: 640, height: 800});
-  const VIEW_LABELS = {front: t('Front view'), three_quarter: t('¾ right'), profile: t('Profile right'), back: t('Back view'), three_quarter_left: t('¾ left'), profile_left: t('Profile left')};
-  const MODE_LABELS = {real: t('As it is'), clay: t('White clay'), wire: t('Wireframe'), skeleton: t('Skeleton')};
-  const BACKDROP_LABELS = {grey: t('Grey'), white: t('White'), black: t('Black'), green: t('Green (to cut out)')};
+  const several = item.items;
+  const thing = Boolean(several) || item.type !== 'figure';
+  const entries = (several || [item]).map((one) => ({data: one, node: stage.objects.get(one.id)?.node})).filter((entry) => entry.node);
+  if (!entries.length) { toast(thing ? t('There is nothing here to show in the studio.') : t('This figure is not in the set yet.'), 'error'); return; }
+  const over = several ? entries.filter((entry) => overhead(entry.data)).map((entry) => entry.node) : [];
+  const host = h('div', {class: thing ? 'studio-view thing' : 'studio-view'});
+  const studio = new Studio(host, several ? entries.map((entry) => entry.node) : entries[0].node, {width: 640, height: 800, thing, over});
+  if (thing) studio.set({format: 'landscape', turn: 0, noRoof: false, lens: 50, view: several ? 'aerial' : 'three_quarter', ...(over.length && over.length < entries.length ? {noRoof: true} : {})});
+  const VIEW_LABELS = thing ? {front: t('Front view'), three_quarter: t('¾ right'), profile: t('Right side'), back: t('Back view'), three_quarter_left: t('¾ left'), profile_left: t('Left side'), aerial: t('From above, at an angle'), top: t('From above')} : {front: t('Front view'), three_quarter: t('¾ right'), profile: t('Profile right'), back: t('Back view'), three_quarter_left: t('¾ left'), profile_left: t('Profile left')};
+  const MODE_LABELS = {real: t('As it is'), clay: t('White clay'), wire: t('Wireframe'), ...(thing ? {} : {skeleton: t('Skeleton')})};
+  const BACKDROP_LABELS = {grey: t('Grey'), white: t('White'), black: t('Black'), green: t('Green (to cut out)'), none: t('Transparent')};
   const chips = (key, labels) => {
     const row = h('div', {class: 'chips'});
     const draw = () => row.replaceChildren(...Object.entries(labels).map(([value, label]) =>
@@ -6100,20 +6807,23 @@ function studioDialog(item) {
     }
   };
   const allButton = h('button', {type: 'button', class: 'plain', onclick: (event) => saveAll(event.currentTarget)}, t('Save every view (zip)'));
-  const dialog = openDialog(h('h3', {}, t('Portrait studio: {name}', {name: item.name})),
+  const dialog = openDialog(h('h3', {}, thing ? t('Object studio: {name}', {name: item.name}) : t('Portrait studio: {name}', {name: item.name})),
     h('div', {class: 'studio'},
       host,
       h('div', {class: 'studio-controls'},
         fieldRow(t('View'), chips('view', VIEW_LABELS)),
-        fieldRow(t('Framing'), chips('framing', {body: t('Whole body'), head: t('Head and shoulders')})),
+        fieldRow(t('Framing'), chips('framing', thing ? {body: t('Whole'), close: t('A closer view')} : {body: t('Whole body'), head: t('Head and shoulders')})),
+        thing ? fieldRow(t('Picture shape'), chips('format', {wide: '16:9', landscape: '4:3', square: '1:1', tall: '4:5'})) : null,
         fieldRow(t('How it looks'), chips('mode', MODE_LABELS)),
         fieldRow(t('Backdrop'), chips('backdrop', BACKDROP_LABELS)),
         fieldRow(t('Lens'), lens),
-        fieldRow(t('Light from'), range('light', -180, 180), t('Degrees round her, 0 = from the front')),
+        fieldRow(t('Light from'), range('light', -180, 180), thing ? t('Degrees round it, 0 = from the front') : t('Degrees round her, 0 = from the front')),
         fieldRow(t('Light height'), range('lightHeight', 5, 85)),
-        h('div', {class: 'row', style: 'gap:14px;flex-wrap:wrap'}, check('rim', t('Rim light')), check('floor', t('Shadow on the floor'))),
-        h('p', {class: 'note'}, t('Drag to turn round her, scroll to come closer. The figure is as it stands in the set: change its pose there and open the studio again.')),
-        h('label', {class: 'check'}, allModes, t('Every view in every way of seeing it (24 pictures)')))),
+        h('div', {class: 'row', style: 'gap:14px;flex-wrap:wrap'}, check('rim', t('Rim light')), check('floor', t('Shadow on the floor')),
+          over.length && over.length < entries.length ? check('noRoof', t('Without roofs or ceilings')) : null,
+          thing ? h('button', {type: 'button', class: 'plain small', title: t('If its front is on another side, a quarter turn at a time (the set does not change)'), onclick: () => studio.set({turn: ((studio.state.turn || 0) + 90) % 360})}, t('Its front is on another side')) : null),
+        h('p', {class: 'note'}, thing ? t('Drag to turn round it, scroll to come closer, right button to move. The set does not change.') : t('Drag to turn round her, scroll to come closer. The figure is as it stands in the set: change its pose there and open the studio again.')),
+        h('label', {class: 'check'}, allModes, t('Every view in every way of seeing it ({count} pictures)', {count: Object.keys(VIEW_LABELS).length * Object.keys(MODE_LABELS).length})))),
     h('div', {class: 'buttons'},
       h('button', {type: 'button', class: 'plain', onclick: saveOne}, t('Save this view')), allButton,
       h('button', {type: 'button', class: 'primary', onclick: closeDialog}, t('Close'))));
@@ -6176,27 +6886,107 @@ async function deleteFrame(frame) {
 function sendMenu(event, frame) {
   const production = state.scene.link?.production, shotId = state.scene.link?.shot;
   if (!state.sr.available) { toast(t('Showrunner is not available in this WanGP.'), 'error'); return; }
-  if (!production || !shotId) { toast(t('Choose the production and the shot in the bar at the top first.'), 'error'); return; }
+  const places = showrunner.official ? (state.sr.production?.cast || []).filter((card) => card.place) : [];  // v311
+  if (!production || (!shotId && !places.length)) { toast(t('Choose the production and the shot in the bar at the top first.'), 'error'); return; }
   const real = frame.realistic?.[frame.realistic.length - 1];
   const shot = state.sr.production?.shots?.find((entry) => entry.id === shotId);
-  popover(event.currentTarget, [
-    [t('Start of {shot}', {shot: shot ? shotName(shot) : t('the shot')}), () => sendToShot(frame, 'start')],
-    [t('End of {shot}', {shot: shot ? shotName(shot) : t('the shot')}), () => sendToShot(frame, 'end')],
-    ...(String(frame.camera_data?.shot || '').startsWith('Tour') && tourFrames().length > 1
+  const own = places.find((card) => card.id === state.scene.link.card);
+  const anchor = event.currentTarget;
+  const others = places.filter((card) => card !== own);
+  const toPlace = (card) => [
+    [t('To the place «{name}»', {name: card.name}), () => sendToPlace(frame, card, false)],
+    ...(card.master ? [[t('To the place «{name}», as its main picture', {name: card.name}), () => sendToPlace(frame, card, true)]] : [])];
+  popover(anchor, [
+    ...(shotId ? [[t('Start of {shot}', {shot: shot ? shotName(shot) : t('the shot')}), () => sendToShot(frame, 'start')],
+      [t('End of {shot}', {shot: shot ? shotName(shot) : t('the shot')}), () => sendToShot(frame, 'end')]] : []),
+    ...(own ? toPlace(own) : []),
+    ...(others.length ? [[own ? t('To another place…') : t('To a place…'), () => setTimeout(() => popover(anchor, others.flatMap(toPlace)), 0)]] : []),
+    ...(shotId && String(frame.camera_data?.shot || '').startsWith('Tour') && tourFrames().length > 1
       ? [[t('The whole tour, from this shot on (each shot walks from one room to the next)'), () => sendTour()]] : []),
     ...(real ? [] : [[t('(No realistic picture yet: the clay frame is sent)'), () => {}, true]]),
   ]);
 }
 
+const sentPath = (frame) => frame.realistic?.[frame.realistic.length - 1] || frame.clay;
+const sentName = (frame, at) => `${frame.label.replace(/[^\w-]+/g, '_')}_${at}${sentPath(frame).slice(sentPath(frame).lastIndexOf('.'))}`;
+
 async function sendToShot(frame, role) {
   const production = state.scene.link.production, shotId = state.scene.link.shot;
-  const path = frame.realistic?.[frame.realistic.length - 1] || frame.clay;
   try {
-    const blob = await (await fetch(api.fileUrl(state.scene.id, path))).blob();
-    await showrunner.usePicture(production, shotId, role, blob, `${frame.label.replace(/[^\w-]+/g, '_')}_${role}${path.slice(path.lastIndexOf('.'))}`);
+    await showrunner.send(production, state.scene.id, sentPath(frame), sentName(frame, role), {shot: shotId, at: role});
     toast(role === 'start' ? t('Sent to the shot as its start picture.') : t('Sent to the shot as its end picture.'));
     await loadProduction(production, false);
   } catch (error) { fail(error); }
+}
+
+// v311: a view of the set as a picture of a place's card in Showrunner; main: the one the shots of that place use
+async function sendToPlace(frame, card, main) {
+  const production = state.scene.link.production;
+  try {
+    await showrunner.send(production, state.scene.id, sentPath(frame), '', {card: card.id, main});
+    toast(main || !card.master ? t('Sent to «{name}»: its shots use this picture now.', {name: card.name}) : t('Sent to «{name}», with its other pictures.', {name: card.name}));
+    await loadProduction(production, false);
+  } catch (error) { fail(error); }
+}
+
+// v311: «Open in Previs 3D» on a place's card in Showrunner opens this page with ?production=…&card=…: the set of that place, or a new one
+async function openPlace(production, cardId) {
+  if (!showrunner.official) { toast(t('Showrunner is not available in this WanGP.'), 'error'); return false; }
+  let card, scenes;
+  try {
+    const found = await showrunner.production(production);
+    card = (found.cast || []).find((entry) => entry.id === cardId);
+    if (!card) { toast(t('That place is no longer in the production.'), 'error'); return false; }
+    scenes = (await api.scenes()).scenes;
+  } catch (error) { fail(error); return false; }
+  state.scenes = scenes;
+  const own = scenes.filter((scene) => scene.link?.production === production && scene.link?.card === cardId).sort((a, b) => b.updated - a.updated);
+  if (own.length) { await openScene(own[0].id); return Boolean(state.scene); }
+  placeDialog(production, card, scenes);
+  return true;
+}
+
+function placeDialog(production, card, scenes) {
+  const link = {production, card: card.id};
+  const pictures = Array.from({length: Math.min(card.pictures || 0, 6)}, (_, index) => `card:${card.id}:${index}`);
+  const create = async (next) => {
+    try {
+      const scene = await api.createScene(card.name || t('Untitled set'), card.description || '', link);
+      closeDialog();
+      await openScene(scene.id);
+      await next?.();
+    } catch (error) { fail(error); }
+  };
+  const fromPhotos = async () => {
+    const files = [];
+    for (const [index, path] of pictures.entries()) {
+      const answer = await fetch(showrunner.fileUrl(production, path));
+      if (!answer.ok) continue;
+      const blob = await answer.blob();
+      files.push(new File([blob], `${index + 1}.${({'image/jpeg': 'jpg', 'image/webp': 'webp'})[blob.type] || 'png'}`, {type: blob.type}));
+    }
+    roomFromPhotosDialog(files, card.name);
+  };
+  const existing = scenes.length ? h('select', {}, h('option', {value: ''}, t('Choose a set…')), scenes.map((scene) => h('option', {value: scene.id}, scene.title))) : null;
+  existing?.addEventListener('change', async () => {
+    if (!existing.value) return;
+    closeDialog();
+    await openScene(existing.value);
+    if (!state.scene || state.scene.id !== existing.value) return;
+    state.scene.link = link;
+    commit();
+    await loadProduction(production);
+  });
+  openDialog(h('h3', {}, t('The place «{name}», from Showrunner', {name: card.name})),
+    pictures.length ? h('div', {class: 'actions', style: 'justify-content:flex-start'}, pictures.map((path) => h('img', {src: showrunner.fileUrl(production, path), alt: '', style: 'height:84px;border-radius:4px'}))) : null,
+    card.description ? h('p', {class: 'note'}, card.description) : null,
+    h('p', {}, t('It has no set yet. How do you want to begin?')),
+    h('div', {class: 'actions', style: 'justify-content:flex-start'},
+      h('button', {class: 'primary', type: 'button', onclick: () => create(() => $('#brief-text').focus())}, t('A new set, with its description')),
+      pictures.length ? h('button', {class: 'plain', type: 'button', onclick: () => create(fromPhotos)}, t('A new set, from its pictures…')) : null),
+    existing ? fieldRow(t('Or one I already have'), existing) : null,
+    h('p', {class: 'note'}, t('The set stays joined to this place: the button in Showrunner opens it again, and «Send» on a frame puts the picture on its card.')),
+    h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: closeDialog}, t('Close'))));
 }
 
 // v251: the tour as a walk: shot 1 from room 1 to room 2, shot 2 from room 2 to room 3... from the shot chosen at the top, in the production's order
@@ -6214,9 +7004,7 @@ async function sendTour() {
     for (let index = 0; index < needed; index++) {
       const shotId = shots[first + index].id;
       for (const [role, frame] of [['start', frames[index]], ['end', frames[index + 1]]]) {
-        const path = frame.realistic?.[frame.realistic.length - 1] || frame.clay;
-        const blob = await (await fetch(api.fileUrl(state.scene.id, path))).blob();
-        await showrunner.usePicture(production, shotId, role, blob, `${frame.label.replace(/[^\w-]+/g, '_')}_${role}${path.slice(path.lastIndexOf('.'))}`);
+        await showrunner.send(production, state.scene.id, sentPath(frame), sentName(frame, role), {shot: shotId, at: role});
       }
     }
     toast(t('The tour is in {count} shots: each walks from one room to the next.', {count: needed}));
@@ -6224,12 +7012,60 @@ async function sendTour() {
   } catch (error) { fail(error); }
 }
 
+// v316: a frame drawn instead of photographed: anime, comic, watercolour…, straight from the clay or over a finished version
+const DRAW_STYLES = () => ({anime: t('Anime'), anime_simple: t('Simple anime: clean lines, flat colours'), comic: t('Comic'), watercolour: t('Watercolour'), cartoon3d: t('3D cartoon')});
+const drawnAs = (frame, path) => frame?.drawn?.[path] || '';
+function drawDialog(frame, version = (frame.realistic || []).length - 1) {
+  const remembered = (() => { try { return JSON.parse(localStorage.getItem('previs3d:draw') || '{}'); } catch { return {}; } })();
+  const versions = frame.realistic || [];
+  let style = DRAW_STYLES()[remembered.style] ? remembered.style : 'anime', from = version, like = '';
+  // the drawings of the other frames: the newest of each, this set's own characters
+  const drawings = state.frames.filter((other) => other.id !== frame.id).flatMap((other) => [...(other.realistic || [])].reverse().filter((path) => drawnAs(other, path)).slice(0, 1).map((path) => ({path, style: drawnAs(other, path), label: other.label}))).reverse();
+  const styleChips = h('div', {class: 'chips'}), likeRow = h('div', {class: 'style-strip chips'});
+  const picture = h('img', {alt: t('What is drawn'), style: 'width:100%;max-height:300px;object-fit:contain;background:#1c1a17;border-radius:4px'});
+  const source = h('select', {onchange: () => { from = +source.value; show(); }}, h('option', {value: -1, selected: from < 0}, t('The clay')),
+    versions.map((path, index) => h('option', {value: index, selected: index === from}, `${t('Version {count}', {count: index + 1})}${drawnAs(frame, path) ? ` · ${DRAW_STYLES()[drawnAs(frame, path)]}` : ''}`)));
+  const sourceNote = h('p', {class: 'note'});
+  const show = () => {
+    picture.src = api.fileUrl(state.scene.id, from < 0 ? frame.clay : versions[from]);
+    sourceNote.textContent = from < 0 ? t('Straight from the clay: the people take the photo, the description and the clothes of their figures.') : t('Over a finished picture: the light, the clothes and the faces are already chosen, so it usually comes out better.');
+  };
+  const pick = () => {
+    styleChips.replaceChildren(...Object.entries(DRAW_STYLES()).map(([key, label]) => h('button', {type: 'button', class: key === style ? 'on' : '', onclick: () => { style = key; suggest(); }}, label)));
+    likeRow.replaceChildren(h('button', {type: 'button', class: `chip${like ? '' : ' on'}`, onclick: () => { like = ''; pick(); }}, t('None')),
+      ...drawings.map((one) => h('img', {src: api.fileUrl(state.scene.id, one.path), alt: one.label, title: `${one.label} · ${DRAW_STYLES()[one.style]}`, class: one.path === like ? 'on' : '', onclick: () => { like = one.path; style = one.style; pick(); }})));
+  };
+  const suggest = () => { like = drawings.find((one) => one.style === style)?.path || ''; pick(); };
+  suggest();
+  show();
+  const model = h('select', {}, [['qwen_image_21_turbo_7B', t('Qwen Image 2.1 Turbo (8 steps, fast)')], ['qwen_image_21_7B', t('Qwen Image 2.1 (40 steps, best)')], ['qwen_image_edit_plus2_20B', 'Qwen Image Edit 2511'], ['h3', t('H3-Image (16 megapixels)')]]
+    .map(([key, label]) => h('option', {value: key, selected: key === (remembered.model || 'qwen_image_21_turbo_7B')}, label)));
+  const text = h('textarea', {class: 'field', style: 'min-height:54px', placeholder: t('E.g. pastel colours, evening light, thicker lines (optional)')});
+  openDialog(h('h3', {}, t('Draw it: {label}', {label: frame.label})), picture, fieldRow(t('Style'), styleChips), fieldRow(t('It starts from'), source), sourceNote,
+    drawings.length ? fieldRow(t('Same hand and characters as'), likeRow, t('Another drawing of this set: so the same person is the same character in every shot')) : h('p', {class: 'note'}, t('This will be the first drawing of the set: the next ones can copy its hand and its characters.')),
+    fieldRow(t('More about the look'), text), fieldRow(t('Model'), model),
+    h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', type: 'button', onclick: async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        try { localStorage.setItem('previs3d:draw', JSON.stringify({style, model: model.value})); } catch { /* not kept */ }
+        await save();
+        const job = await api.draw(state.scene.id, frame.id, {style, version: from, like, model: model.value, text: text.value.trim()});
+        state.jobs.push(job);
+        closeDialog();
+        renderJobs();
+        renderFrames();
+        pollJobs();
+      } catch (error) { fail(error); button.disabled = false; }
+    }}, t('Draw it'))));
+}
+
 function compareDialog(frame) {
   const clay = api.fileUrl(state.scene.id, frame.clay);
   const realistic = frame.realistic || [];
   if (!realistic.length) {
     openDialog(h('h3', {}, frame.label), h('img', {src: clay, style: 'width:100%', alt: t('Clay frame')}),
-      h('div', {class: 'buttons'}, h('button', {class: 'plain', onclick: closeDialog}, t('Close')), h('button', {class: 'primary', onclick: () => realisticDialog(frame)}, t('Make it realistic'))));
+      h('div', {class: 'buttons'}, h('button', {class: 'plain', onclick: closeDialog}, t('Close')), h('button', {class: 'plain', onclick: () => drawDialog(frame, -1)}, t('Draw it…')), h('button', {class: 'primary', onclick: () => realisticDialog(frame)}, t('Make it realistic'))));
     return;
   }
   // Each version with the steps it went through (the room alone, the room with its mannequins...), named after what they show; frames
@@ -6306,6 +7142,11 @@ function compareDialog(frame) {
         onclick: () => reviewDialog(frame, version)}, t('Review object by object')) : null,
       h('button', {class: 'plain', title: t('One more light pass over this version: one coherent light, shadows and real textures, without moving anything'),
         onclick: () => polishDialog(frame, version)}, t('Make it more real')),
+      h('button', {class: 'plain', title: t('Draw this frame: anime, comic, watercolour…'), onclick: () => drawDialog(frame, version)}, t('Draw it…')),
+      h('button', {class: 'plain', title: t('Paint over the part that is wrong, say what is wrong: only that part is redone, the rest stays as it is'),
+        onclick: () => fixRegionDialog(frame, version)}, t('Fix only this')),
+      h('button', {class: 'plain', title: t('Compare it with the clay: a person missing or moved, a person too many, a large object missing (SAM 3)'),
+        onclick: () => checkRealisticDialog(frame, version)}, t('Check it')),
       h('button', {class: 'plain', title: t('Turn the head a little, open or close the eyes, the brows, the gaze, the lips and the smile, with sliders (LivePortrait)'),
         onclick: () => faceDialog(frame, version)}, t('Retouch the face')),
       h('button', {class: 'plain', title: t('Open this picture as a new image in WanDini (WanGP 24): turn an object inside it in 3D, move it, retouch it'),
@@ -7583,7 +8424,7 @@ async function reviewDialog(frame, version) {
 // Realistic pictures ------------------------------------------------------------------------------------------------------------------------
 
 const MAX_REFERENCES = 12;  // H3-Image takes 16 pictures: the clay frame and up to 12 references keep it quick
-const REFERENCE_KINDS = ['person', 'place', 'object', 'style'];
+const REFERENCE_KINDS = ['person', 'place', 'object', 'style', 'aspects'];  // v309: aspects = only its light, colours, material or atmosphere
 
 function where(x) {
   return x < 0.38 ? 'on the left' : x > 0.62 ? 'on the right' : 'in the centre';
@@ -7720,6 +8561,7 @@ function realisticPrompt(frame, references, look, fromPhoto = false, turned = fa
   }
   const styles = numbered.filter((entry) => entry.kind === 'style');
   if (styles.length) lines.push(`Match the colour grading, light and photographic look of ${pictureList(styles.map((reference) => reference.picture))}, not ${styles.length > 1 ? 'their' : 'its'} content.`);
+  lines.push(...roleLines(numbered, (n) => `<Picture ${n}>`));  // v309
   lines.push(`No clay, no grey mannequins,${scanned ? ' no floating points, no holes,' : ''} no tape marks on the floor, no text, no watermark.`);
   return lines.join('\n');
 }
@@ -7758,6 +8600,7 @@ function photoEditPrompt(frame, references, look, turned = false, scanColours = 
   for (const reference of numbered.filter((entry) => entry.kind === 'object')) lines.push(`The ${reference.note || 'object'} looks exactly like the one in <Picture ${reference.picture}>.`);
   const styles = numbered.filter((entry) => entry.kind === 'style');
   if (styles.length) lines.push(`Match the colour grading, light and photographic look of ${pictureList(styles.map((reference) => reference.picture))}, not ${styles.length > 1 ? 'their' : 'its'} content.`);
+  lines.push(...roleLines(numbered, (n) => `<Picture ${n}>`));  // v309
   lines.push('Photorealistic, no text, no watermark.');
   return lines.join('\n');
 }
@@ -7799,7 +8642,9 @@ function restorePrompt(frame, references, look, model, peopleLater = false) {
   for (const reference of numbered.filter((entry) => entry.kind === 'object')) lines.push(`The ${reference.note || 'object'} looks exactly like the one in ${tag(reference.picture)}.`);
   const styles = numbered.filter((entry) => entry.kind === 'style');
   if (styles.length) lines.push(`Match the colour grading and light of ${list(styles.map((reference) => reference.picture))}, not ${styles.length > 1 ? 'their' : 'its'} content.`);
-  lines.push(`Where ${tag(1)} shows holes or grey emptiness, continue the surfaces around them naturally. Photorealistic, natural light, no text, no watermark.`);
+  lines.push(...roleLines(numbered, tag));  // v309
+  const lit = numbered.some((reference) => reference.kind === 'aspects' && (reference.aspects || []).some((aspect) => aspect === 'light' || aspect === 'mood'));
+  lines.push(`Where ${tag(1)} shows holes or grey emptiness, continue the surfaces around them naturally. Photorealistic, ${lit ? '' : 'natural light, '}no text, no watermark.`);
   return lines.join('\n');
 }
 
@@ -7908,7 +8753,7 @@ async function referenceFile(reference) {
   }
   const url = source.type === 'cast' ? showrunner.fileUrl(state.scene.link.production, source.member.master) : api.scanViewUrl(state.scene.id, source.scan.id, source.view);
   const blob = await (await fetch(url)).blob();
-  const name = source.type === 'cast' ? `${source.member.name.replace(/\W+/g, '_')}${source.member.master.slice(source.member.master.lastIndexOf('.'))}` : `${source.view.replace(/\W+/g, '_')}.jpg`;
+  const name = source.type === 'cast' ? `${source.member.name.replace(/\W+/g, '_')}${({'image/jpeg': '.jpg', 'image/webp': '.webp'})[blob.type] || '.png'}` : `${source.view.replace(/\W+/g, '_')}.jpg`;
   return new File([blob], name, {type: blob.type || 'image/jpeg'});
 }
 
@@ -8065,7 +8910,7 @@ async function realisticDialog(frame) {
   let views = [];
   const add = (reference) => {
     if (references.length >= MAX_REFERENCES) { toast(t('Up to {count} reference pictures.', {count: MAX_REFERENCES}), 'error'); return false; }
-    references.push({note: '', figure: '', ...reference, key: uid('ref')});
+    references.push({note: '', figure: '', aspects: ['light'], on: '', avoid: '', ...reference, key: uid('ref')});
     return true;
   };
   for (const figure of figures) {  // figures played by someone in the cast start with that person's picture
@@ -8079,6 +8924,10 @@ async function realisticDialog(frame) {
   for (const path of [...new Set((frame.snapshot?.objects || []).flatMap((item) => item.photos || []))].slice(0, 4)) {
     add({kind: 'place', source: {type: 'plate', path}, thumb: api.fileUrl(state.scene.id, path)});
   }
+
+  // v313: the set is a place of the production: its picture gives the light, the colours, the materials and the atmosphere (never where things are)
+  const home = (state.sr.production?.cast || []).find((member) => member.id === state.scene.link?.card && member.master);
+  if (home) add({kind: 'aspects', aspects: ['light', 'colours', 'material', 'mood'], source: {type: 'cast', member: home}, thumb: showrunner.fileUrl(state.scene.link.production, home.master)});
 
   const look = h('textarea', {class: 'field', style: 'min-height:60px', placeholder: t('A rain-soaked concrete arena at dusk, warm sodium lights, light haze')});
   look.value = state.scene.prompt || '';
@@ -8302,7 +9151,7 @@ async function realisticDialog(frame) {
   };
   renderSampleLora();
   const sampleRow = h('div', {class: 'field-stack'}, h('span', {}, t('First a sample with AnyAngle')),
-    styleChooser('', (value) => { samplePhoto = value; }),
+    styleChooser('', (value) => { samplePhoto = value; checkLimit(); }),
     h('label', {class: 'field'}, h('span', {}, t('Angle strength')), slider(sampleStrength, 0.5, 1.5, 0.05, (value) => { sampleStrength = value; }),
       t('Higher follows the frame’s camera more and the photo’s framing less')),
     sampleLora,
@@ -8359,7 +9208,7 @@ async function realisticDialog(frame) {
   renderChain();
   const chainRow = h('div', {class: 'field-stack'}, h('span', {}, t('How to go')), chainChips, finishRow, chainNote);
   let textureStyle = '';
-  const textureStyleRow = h('div', {class: 'field-stack'}, h('span', {}, t('Style from')), styleChooser('', (value) => { textureStyle = value; }),
+  const textureStyleRow = h('div', {class: 'field-stack'}, h('span', {}, t('Style from')), styleChooser('', (value) => { textureStyle = value; checkLimit(); }),
     h('p', {class: 'note'}, t('One photo whose light, colour and grain it takes, never its content: a photo of the room, or any photo you like.')));
   const textureBlock = h('div', {class: 'texture-block'},
     h('div', {class: 'textured-row'}, texturedThumb, h('div', {},
@@ -8455,7 +9304,9 @@ async function realisticDialog(frame) {
   const useScanColours = () => isStructure() && (scanFrame || colourClay) && scanColours && (colourClay ? 'clay' : 'scan');
   const useObjects = () => isStructure() && Boolean(frame.ids) && pipeline === 'objects';
   const useByObject = () => isStructure() && colourClay && Boolean(frame.ids) && scanColours && byObject && !useObjects();
-  const placesUnused = () => isAnyangle() || (isStructure() && (!copyPlace || useByObject()));
+  const placesUnused = () => isAnyangle() || (isStructure() && (!copyPlace || useByObject() || pipeline === 'texture'));
+  // v309: the ways that paint from each thing's own picture take no reference pictures but the people
+  const looksUnused = () => isStructure() && (pipeline === 'steps' || pipeline === 'ideogram' || (pipeline === 'objects' && restoreModel !== 'h3')) && Boolean(frame.ids);
   const editReferences = () => placesUnused() ? references.filter((reference) => reference.kind !== 'place') : references;
   const copyPlaceBox = h('input', {type: 'checkbox', checked: copyPlace});
   copyPlaceBox.addEventListener('change', () => { copyPlace = copyPlaceBox.checked; renderList(); rebuild(); });
@@ -8540,11 +9391,47 @@ async function realisticDialog(frame) {
       views.length ? h('button', {class: isAnyangle() ? 'on' : '', title: t('Turn the nearest real photo of the scan to this camera'), onclick: () => { method = 'anyangle'; methodChosen = true; renderList(); rebuild(); }}, t('From the real photos')) : null,
       h('button', {class: method === 'free' ? 'on' : '', onclick: () => { method = 'free'; methodChosen = true; renderList(); rebuild(); }}, t('Freer'))].filter(Boolean));
     if (typeof syncSimple === 'function') syncSimple();
+    checkLimit();
   };
   const sourceMenu = (event) => popover(event.currentTarget, views.slice(0, 10).map((view) => [t('{view}, {angle}° from this camera', {view: view.source, angle: view.angle}), () => { sourceView = view; rebuild(); }]));
   look.addEventListener('change', rebuild);
 
   const addView = (view) => add({kind: 'place', source: {type: 'scan', scan: view.scan, view: view.source}, thumb: api.scanViewUrl(state.scene.id, view.scan.id, view.source)});
+  // v309: which part of the look a picture gives, on what its material goes, and what must not be taken from it
+  const things = [...new Set((frame.snapshot?.objects || []).filter((item) => !['figure', 'scan', 'camera', 'light'].includes(item.type)).map((item) => String(item.name || '').trim()).filter(Boolean))].slice(0, 80);
+  const thingNames = h('datalist', {id: uid('things')}, things.map((name) => h('option', {value: name})));
+  const roleFields = (reference) => {
+    if (reference.kind === 'person') return [];
+    const fields = [];
+    if (reference.kind === 'aspects') {
+      fields.push(h('div', {class: 'chips ref-wide', role: 'group', 'aria-label': t('What to take from it')}, LOOK_ASPECTS.map((aspect) => {
+        const on = reference.aspects.includes(aspect);
+        return h('button', {type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => {
+          if (on && reference.aspects.length === 1) return;  // at least one
+          reference.aspects = on ? reference.aspects.filter((other) => other !== aspect) : [...reference.aspects, aspect];
+          renderList();
+          rebuild();
+        }}, t(`aspect:${aspect}`));
+      })));
+      if (reference.aspects.includes('material')) {
+        const target = h('input', {type: 'text', list: thingNames.id, placeholder: t('the sofa, the floor… (empty: where it matches)'), value: reference.on});
+        target.addEventListener('change', () => { reference.on = target.value.trim(); renderList(); rebuild(); });
+        fields.push(h('label', {class: 'ref-wide ref-line'}, h('span', {}, t('The material goes on')), target));
+      }
+    }
+    const avoid = h('input', {type: 'text', placeholder: t('the furniture, the sign… (optional)'), value: reference.avoid});
+    avoid.addEventListener('change', () => { reference.avoid = avoid.value.trim(); rebuild(); });
+    fields.push(h('label', {class: 'ref-wide ref-line'}, h('span', {}, t('Do not take')), avoid));
+    return fields;
+  };
+  // how many pictures the model takes besides the capture (Texture + realism; the server keeps the first ones)
+  const limitNote = h('p', {class: 'note warning', hidden: true});
+  const checkLimit = () => {
+    const most = restoreModel === 'qwen_image_edit_plus2_20B' ? 2 : restoreModel === 'minimax_p_h3_image' ? 7 : restoreModel === 'h3' ? 15 : 9;
+    const looks = restoreFirst().length + (textureStyle || samplePhoto ? 1 : 0);
+    limitNote.hidden = !(isStructure() && pipeline === 'texture' && looks > most);
+    limitNote.textContent = t('This model takes {count} reference pictures at most: the last ones will be left out.', {count: most});
+  };
   const renderList = () => {
     list.replaceChildren(...references.map((reference, index) => {
       const kind = h('select', {'aria-label': t('What it shows')}, REFERENCE_KINDS.map((value) => h('option', {value, selected: value === reference.kind}, t(`ref:${value}`))));
@@ -8563,30 +9450,32 @@ async function realisticDialog(frame) {
           renderList();
           rebuild();
         });
-      } else if (reference.kind !== 'place' && reference.kind !== 'style') {
+      } else if (reference.kind === 'person' || reference.kind === 'object') {
         detail = h('input', {type: 'text', placeholder: reference.kind === 'person' ? t('Who: name, age, clothes') : t('What: the red motorbike'), value: reference.note});
         detail.addEventListener('change', () => { reference.note = detail.value.trim(); rebuild(); });
       }
       const label = reference.source.type === 'cast' ? reference.source.member.name : reference.source.type === 'scan' ? t('Scan: {view}', {view: reference.source.view})
         : reference.source.type === 'plate' ? t('Photo of the room: {name}', {name: reference.source.path.split('/').pop()}) : reference.source.file.name;
-      const unused = placesUnused() && reference.kind === 'place';  // the first pass already placed everything
+      const unused = (placesUnused() && reference.kind === 'place') || (looksUnused() && reference.kind !== 'person');  // the first pass already placed everything
       // In a restore with people, the people go to the second pass: they are numbered from 2 there.
       const position = restorePeople().length ? (restorePeople().includes(reference) ? restorePeople().indexOf(reference) : restoreFirst().indexOf(reference)) : editReferences().indexOf(reference);
       return h('div', {class: `ref-row${unused ? ' unused' : ''}`},
         h('img', {src: reference.thumb, alt: label, loading: 'lazy'}),
-        h('div', {class: 'ref-fields'}, h('div', {class: 'ref-label', title: label}, unused ? t('{name} (not used with this method)', {name: label}) : `${position + 2}. ${label}`), kind, detail),
+        h('div', {class: 'ref-fields'}, h('div', {class: 'ref-label', title: label}, unused ? t('{name} (not used with this method)', {name: label}) : (isStructure() && pipeline === 'texture') ? label : `${position + 2}. ${label}`), kind, detail, ...roleFields(reference)),
         h('button', {class: 'ref-remove', title: t('Remove'), 'aria-label': t('Remove {name}', {name: label}), onclick: () => { references.splice(index, 1); renderList(); rebuild(); }}, '×'));
     }));
     if (!references.length) list.append(h('p', {class: 'note'}, t('No reference pictures yet: the prompt alone describes people and place.')));
     const unplaced = references.some((reference) => reference.kind === 'person' && !figures.some((figure) => figure.id === reference.figure));
     tip.textContent = unplaced ? t('A person who is not a figure in the set can appear anywhere. Add a figure where they stand and capture the frame again to place them.') : '';
+    const shared = sharedAspects(references);  // v309
+    if (shared.length) tip.textContent = [tip.textContent, t('Two pictures give the same thing ({what}): the model will mix them.', {what: shared.map((aspect) => t(`aspect:${aspect}`).toLowerCase()).join(', ')})].filter(Boolean).join(' ');
   };
 
   const castMenu = (event) => {
     if (!cast.length) { toast(t('The linked production has no cast pictures yet.'), 'error'); return; }
     popover(event.currentTarget, cast.map((member) => [member.name, () => {
-      const figure = figures.find((entry) => entry.cast === member.id && !references.some((other) => other.figure === entry.id));
-      if (add({kind: 'person', figure: figure?.id || '', source: {type: 'cast', member}, thumb: showrunner.fileUrl(state.scene.link.production, member.master)})) { renderList(); rebuild(); }
+      const figure = member.place ? null : figures.find((entry) => entry.cast === member.id && !references.some((other) => other.figure === entry.id));
+      if (add({kind: member.place ? 'place' : 'person', figure: figure?.id || '', source: {type: 'cast', member}, thumb: showrunner.fileUrl(state.scene.link.production, member.master)})) { renderList(); rebuild(); }
     }]));
   };
   const fileMenu = () => {
@@ -8654,8 +9543,8 @@ async function realisticDialog(frame) {
         state.sr.available && state.scene.link?.production ? h('button', {class: 'plain', onclick: castMenu}, t('From the cast…')) : null,
         scanButton,
         h('button', {class: 'plain', onclick: fileMenu}, t('From my computer…')))),
-    h('p', {class: 'note'}, t('People, the real place, an object or a look that H3-Image should copy. Picture 1 is the clay frame.')),
-    list, tip,
+    h('p', {class: 'note'}, t('People, the real place, an object, a whole look, or only a part of it: the light, the colours, the material or the atmosphere. Your capture always says where everything is.')),
+    list, thingNames, limitNote, tip,
     structureBlock, restoreBlock, anyangleBlock, modelRow, editHead, prompt, editNote, peopleHead, peopleText,
     tourAll ? h('label', {class: 'check'}, tourAll, ' ', t('The same for every room of the tour ({count} frames)', {count: tourFrames().length})) : null,
     h('div', {class: 'buttons'}, h('button', {class: 'plain', onclick: rebuild}, t('Rebuild')), h('button', {class: 'plain', onclick: closeDialog}, t('Cancel')),
@@ -8668,10 +9557,11 @@ async function realisticDialog(frame) {
           const ordered = restorePeople().length ? [...restoreFirst(), ...restorePeople()] : editReferences();
           for (const reference of ordered) files.push(await referenceFile(reference));
           const photo = isAnyangle() ? await referenceFile({source: {type: 'scan', scan: sourceView.scan, view: sourceView.source}}) : null;
-          const args = [prompt.value, files, isStructure() ? {prompt: structureText.value, strength, scan_colours: useScanColours(), model: restoreModel, by_object: useByObject(), lock: lockFraming, pipeline: useObjects() ? 'objects' : (pipeline === 'steps' || pipeline === 'ideogram' || pipeline === 'texture') && frame.ids ? pipeline : '', coherence, snapback, control, change, simple: simpleText, mood: pipeline === 'texture' ? textureMood.value() : '', style: textureStyle, chain, use_prepared: usePrepared, prepare, finish_change: finishChange, sample_photo: pipeline === 'texture' ? samplePhoto : '', sample_strength: sampleStrength, description: pipeline === 'texture' ? captureText.value.trim() : '',
+          const texturing = isStructure() && pipeline === 'texture';
+          const args = [prompt.value, files, isStructure() ? {looks: texturing ? textureLooks(restoreFirst()) : [], prompt: structureText.value, strength, scan_colours: useScanColours(), model: restoreModel, by_object: useByObject(), lock: lockFraming, pipeline: useObjects() ? 'objects' : (pipeline === 'steps' || pipeline === 'ideogram' || pipeline === 'texture') && frame.ids ? pipeline : '', coherence, snapback, control, change, simple: simpleText, mood: pipeline === 'texture' ? textureMood.value() : '', style: textureStyle, chain, use_prepared: usePrepared, prepare, finish_change: finishChange, sample_photo: pipeline === 'texture' ? samplePhoto : '', sample_strength: sampleStrength, description: pipeline === 'texture' ? captureText.value.trim() : '',
         zones: useObjects() ? before.zones : [], absent: useObjects() || pipeline === 'texture' ? before.absent.split('\n').map((line) => line.trim()).filter(Boolean) : []} : null, photo, angleStrength, isRestore() ? restoreModel : '',
             restorePeople().length ? {prompt: peopleText.value, from: restoreFirst().length} : null, isRestore() && scannedFrame && useDifix && Boolean(state.status?.difix),
-            isRestore() && restoreModel.startsWith('qwen') ? fidelity : 0];
+            isRestore() && restoreModel.startsWith('qwen') ? fidelity : 0, rolePhrases(ordered)];
           const job = await api.realistic(state.scene.id, frame.id, ...args);
           // v251: the same for every other frame of the house tour (each room), queued one after the other
           if (tourAll?.checked) {
@@ -8807,6 +9697,7 @@ async function finished(job) {
     return;
   }
   if (job.kind === 'build' && job.status === 'done') {
+    setTimeout(() => castToFigures(), 0);  // v313
     state.scene = scene;
     stage.load(scene);
     stage.frameAll();
@@ -8895,6 +9786,21 @@ async function finished(job) {
     renderAll();
     return;
   }
+  if (job.kind === 'film' && job.status === 'done') { toast(t('The realistic shot is ready: open «Moving shot».')); return; }  // v312
+  if (job.kind === 'moves' && job.status === 'done') {  // v314
+    const remote = scene.objects.find((entry) => entry.id === job.result?.object), local = remote && findObject(remote.id);
+    if (local) {
+      Object.assign(local, remote, {position: local.position, rotation: local.rotation});
+      stage.updateObject(local);
+      state.scene.revision = scene.revision;
+      state.dirty = true;
+      commit();
+      renderInspector();
+    }
+    toast(t('The movement is ready ({seconds} s). Capture a frame and open «Moving shot» to see it.', {seconds: (job.result?.length || 0).toFixed(1)}));
+    if (job.result && job.result.found < job.result.looked * 0.7) toast(t('In some moments the person was not seen well: the movement there is a guess.'), 'error');
+    return;
+  }
   if (job.kind === 'motion' && job.status === 'done') {  // v227: the figure's motion from a video
     const remote = scene.objects.find((entry) => entry.id === job.result?.object);
     const local = remote && findObject(remote.id);
@@ -8924,7 +9830,7 @@ async function finished(job) {
     renderInspector();
     toast(job.kind === 'pose' ? t('The figure has the pose of the photo.') : t('{count} people from the photo are in the set.', {count: (job.result?.objects || []).length}));
   }
-  if (job.kind === 'realistic' && job.status === 'done') toast(t('The realistic picture is ready.'));
+  if (job.kind === 'realistic' && job.status === 'done') toast(job.result?.drawn ? t('The drawing is ready.') : t('The realistic picture is ready.'));
   if (job.kind === 'lora' && job.status === 'done') {
     state.status = await api.status();
     toast(t('The AnyAngle LoRA is ready.'));
@@ -9068,7 +9974,7 @@ async function loadProduction(id, render = true) {
 }
 
 async function linkProduction(id) {
-  state.scene.link = {production: id, shot: ''};
+  state.scene.link = {production: id, shot: '', card: ''};
   commit();
   await loadProduction(id);
 }
@@ -9159,6 +10065,8 @@ async function boot() {
   $('#sets-button').addEventListener('click', showSets);
   $('#settings-button').addEventListener('click', settingsDialog);
   $('#guide-button').addEventListener('click', guideDialog);
+  $('#storyboard-button').addEventListener('click', storyboardDialog);
+  $('#film-button').addEventListener('click', () => filmDialog());
   $('#capture').addEventListener('click', captureFrame);
   // v96: it closes only on a click that both starts and ends outside it, on the dimmed backdrop. Selecting text in a field and letting go
   // past the dialog's edge (the user, choosing words to delete in «Make it more real») gave a click on the dialog itself and closed it.
@@ -9187,6 +10095,14 @@ async function boot() {
   }
   await loadShowrunner();
   const id = decodeURIComponent(location.hash.slice(1));
+  const asked = new URLSearchParams(location.search);  // v311: from the button of a place's card in Showrunner
+  const production = asked.get('production'), card = asked.get('card');
+  if (production && card) {
+    for (const key of ['production', 'card']) asked.delete(key);  // once: a reload opens the set, not the card again
+    history.replaceState(null, '', `${location.pathname}${asked.size ? `?${asked}` : ''}${location.hash}`);
+    renderAll();
+  }
+  if (production && card && await openPlace(production, card)) return;
   if (id) await openScene(id);
   else {
     renderAll();

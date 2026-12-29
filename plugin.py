@@ -30,6 +30,14 @@ class Previs3DPlugin(WAN2GPPlugin):
         from .toolbox import PrevisToolbox
         PrevisToolbox(self).register(self)
 
+    def post_ui_setup(self, components):
+        # v311 (WanGP 24.10): a button on Showrunner's place cards. embedded=1: WEB_PATH is also this plugin's app_url, which opens its tab
+        ask = getattr(self, "app_api", None)  # an older WanGP has none
+        if ask is not None and (showrunner := ask("showrunner")) is not None:
+            showrunner.add_card_button("Open in Previs 3D", f"{WEB_PATH}/?embedded=1&production={{production}}&card={{card}}", cards="places",
+                                       title="Build this place in 3D and send its views back")
+        return {}
+
     @property
     def service(self):
         with self._lock:

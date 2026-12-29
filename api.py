@@ -100,6 +100,15 @@ class Created(BaseModel):
     link: dict[str, Any] = {}
 
 
+class SentPicture(BaseModel):
+    scene: str
+    path: str
+    card: str = ""
+    shot: str = ""
+    at: str = "start"
+    main: bool = False
+
+
 class Saved(BaseModel):
     scene: dict[str, Any]
     revision: int | None = None
@@ -258,6 +267,15 @@ def create_app(service) -> FastAPI:
     def forget_pose(name: str):
         return {"poses": service.forget_pose(name)}
 
+    # v305: the storyboard, a PDF of every frame
+    @app.get("/api/scenes/{scene_id}/storyboard")
+    def storyboard(scene_id: str, which: str = "both", columns: int = 3):
+        try:
+            path = service.storyboard(scene_id, which, columns)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        return FileResponse(path, media_type="application/pdf", filename=path.name)
+
     @app.get("/api/guide")
     def guide(language: str = "ca"):
         # v297: the user's guide, GUIA.md (Catalan) or GUIDE.md (English), shown by the «Guia» button
@@ -271,6 +289,72 @@ def create_app(service) -> FastAPI:
     @app.post("/api/settings")
     def save_settings(request: Settings):
         return service.save_config(**request.model_dump(exclude_none=True))
+
+    # Moving shots (v312): drawn by the page frame by frame, made into videos here --------------------------------------------------------------
+
+    def of_takes(run):
+        try:
+            return run()
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.get("/api/scenes/{scene_id}/takes")
+    def takes(scene_id: str):
+        return {"takes": service.takes.list(scene_id)}
+
+    @app.post("/api/scenes/{scene_id}/takes")
+    def begin_take(scene_id: str, fields: dict = Body(...)):
+        return of_takes(lambda: service.takes.begin(scene_id, fields))
+
+    @app.post("/api/scenes/{scene_id}/takes/{take_id}/frames")
+    async def take_frames(scene_id: str, take_id: str, frames: list[UploadFile] = File(...)):
+        for upload in frames:  # named clay_12.jpg, depth_12.jpg
+            kind, _, number = Path(upload.filename or "").stem.partition("_")
+            data = await upload.read()
+            of_takes(lambda: service.takes.add(scene_id, take_id, int(number) if number.isdigit() else -1, kind, data))
+        return {"kept": len(frames)}
+
+    @app.post("/api/scenes/{scene_id}/takes/{take_id}/finish")
+    def finish_take(scene_id: str, take_id: str):
+        return of_takes(lambda: service.takes.finish(scene_id, take_id))
+
+    @app.post("/api/scenes/{scene_id}/takes/{take_id}/film")
+    def film_take(scene_id: str, take_id: str, options: dict = Body(...)):
+        return of_takes(lambda: service.film(scene_id, take_id, options))
+
+    @app.delete("/api/scenes/{scene_id}/takes/{take_id}")
+    def remove_take(scene_id: str, take_id: str):
+        of_takes(lambda: service.takes.remove(scene_id, take_id))
+        return {"takes": service.takes.list(scene_id)}
+
+    # Showrunner's API for plugins (v311): its productions, their cards' pictures, and the frames sent back ------------------------------------
+
+    def of_showrunner(run):
+        try:
+            return run()
+        except (ValueError, KeyError) as error:  # what Showrunner refuses, in its words (a card the user locked)
+            raise HTTPException(400, str(error.args[0] if error.args else error)) from error
+
+    @app.get("/api/showrunner")
+    def showrunner_state():
+        api = service.showrunner()
+        return {"available": api is not None, "productions": api.productions() if api is not None else []}
+
+    @app.get("/api/showrunner/{production}")
+    def showrunner_production(production: str):
+        return of_showrunner(lambda: service.showrunner_production(production))
+
+    @app.get("/api/showrunner/{production}/cards/{card}/{index}")
+    def showrunner_picture(production: str, card: str, index: int):
+        pictures = of_showrunner(lambda: service.showrunner_pictures(production, card))
+        if not 0 <= index < len(pictures):
+            raise HTTPException(404, "That card has no such picture.")
+        return FileResponse(pictures[index], headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/showrunner/{production}/send")
+    def showrunner_send(production: str, request: SentPicture):
+        of_showrunner(lambda: service.showrunner_send(production, request.scene, request.path, request.card, request.shot, request.at, request.main))
+        return {"sent": True}
 
     # Scenes ---------------------------------------------------------------------------------------------------------------------------------
 
@@ -609,6 +693,29 @@ def create_app(service) -> FastAPI:
     def install_liveportrait_route(scene: str = Body("", embed=True)):
         return service.install_liveportrait(scene)
 
+    # v308: only a painted area of a realistic picture redone
+    @app.post("/api/scenes/{scene_id}/frames/{frame_id}/fix")
+    async def fix_region(scene_id: str, frame_id: str, mask: UploadFile = File(...), text: str = Form(""), version: int = Form(-1),
+                         reference: UploadFile | None = File(None)):
+        mask_path = _temporary(mask, PICTURES)
+        ref_path = _temporary(reference, PICTURES) if reference is not None and reference.filename else None
+        try:
+            return service.fix_region(scene_id, frame_id, version, mask_path, text, ref_path)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        finally:
+            mask_path.unlink(missing_ok=True)
+            if ref_path is not None:
+                ref_path.unlink(missing_ok=True)
+
+    # v307: a realistic picture checked against its clay
+    @app.post("/api/scenes/{scene_id}/frames/{frame_id}/check")
+    def check_realistic(scene_id: str, frame_id: str, version: int = Body(-1, embed=True)):
+        try:
+            return service.check_realistic(scene_id, frame_id, version)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
     @app.post("/api/scenes/{scene_id}/frames/{frame_id}/faces")
     def face_find(scene_id: str, frame_id: str, version: int = Body(-1, embed=True)):
         try:
@@ -631,6 +738,14 @@ def create_app(service) -> FastAPI:
     def install_winky_route(scene: str = Body("", embed=True)):
         """v293: WinkyUpscaler 2's weights."""
         return service.install_winky(scene)
+
+    @app.post("/api/scenes/{scene_id}/frames/{frame_id}/draw")
+    def draw(scene_id: str, frame_id: str, options: dict = Body(...)):
+        """v316: a frame drawn as anime, comic, watercolour… as a new version of it."""
+        try:
+            return service.draw(scene_id, frame_id, options)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
 
     @app.post("/api/scenes/{scene_id}/frames/{frame_id}/polish")
     def polish(scene_id: str, frame_id: str, request: Polish):
@@ -664,7 +779,7 @@ def create_app(service) -> FastAPI:
                         snapback: str = Form("1"), control: str = Form("depth"), change: float | None = Form(None),
                         simple: str = Form("1"), style: str = Form(""), description: str = Form(""), mood: str = Form(""),
                         sample_photo: str = Form(""), sample_strength: float = Form(1.0), chain: str = Form(""), use_prepared: str = Form("1"),
-                        prepare: str = Form(""), finish_change: float = Form(0.0)):
+                        prepare: str = Form(""), finish_change: float = Form(0.0), looks: str = Form("[]"), phrases: str = Form("[]")):
         kept = []
         for upload in references or []:
             path = _temporary(upload, PICTURES)
@@ -677,7 +792,8 @@ def create_app(service) -> FastAPI:
                      "coherence": coherence, "zones": _json_list(zones), "absent": [line for line in absent.splitlines() if line.strip()],
                      "snapback": snapback.strip() != "0", "control": control.strip(), "change": change, "simple": simple.strip() != "0", "mood": mood.strip(), "style": style.strip(), "description": description.strip(),
                      "sample_photo": sample_photo.strip(), "sample_strength": sample_strength, "chain": chain.strip() == "1",
-                     "use_prepared": use_prepared.strip() != "0", "prepare": _json_object(prepare), "finish_change": finish_change} if structure_prompt.strip() else None
+                     "use_prepared": use_prepared.strip() != "0", "prepare": _json_object(prepare), "finish_change": finish_change,
+                     "looks": _json_list(looks)} if structure_prompt.strip() else None
         source = None
         if photo is not None and photo.filename:
             path = _temporary(photo, PICTURES)
@@ -687,7 +803,7 @@ def create_app(service) -> FastAPI:
                 path.unlink(missing_ok=True)
         return service.make_realistic(scene_id, frame_id, prompt, kept, structure, source, angle_strength, restore.strip() or None,
                                       {"prompt": people_prompt, "from": people_from} if people_prompt.strip() and people_from >= 0 else None,
-                                      bool(difix.strip()), fidelity)
+                                      bool(difix.strip()), fidelity, _json_list(phrases))
 
     @app.post("/api/scenes/{scene_id}/frames/{frame_id}/describe-capture")
     def describe_capture(scene_id: str, frame_id: str):
@@ -775,6 +891,45 @@ def create_app(service) -> FastAPI:
         finally:
             for path in paths:
                 path.unlink(missing_ok=True)
+
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/moves")
+    async def move_like_video(scene_id: str, object_id: str, video: UploadFile = File(...), start: float = Form(0.0), seconds: float = Form(5.0), rate: int = Form(8),
+                              person: int = Form(0), calm: float = Form(1.0)):
+        """v314: a figure moves like the person of a video, with its own body."""
+        path = _temporary(video, VIDEOS)
+        try:
+            return service.move_like_video(scene_id, object_id, path, Path(video.filename or "").stem[:60], start, seconds, rate, person, calm)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        finally:
+            path.unlink(missing_ok=True)
+
+    @app.get("/api/face-model")
+    def face_model():
+        """v315: MediaPipe's face reader (3.7 MB), downloaded the first time; the page runs it."""
+        try:
+            return FileResponse(service.face_model(), media_type="application/octet-stream")
+        except RuntimeError as error:
+            raise HTTPException(502, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/face-moves")
+    def keep_face_moves(scene_id: str, clip: dict = Body(...)):
+        """v315: the movement of a face read from a video by the page, kept in the scene."""
+        try:
+            return service.keep_face_moves(scene_id, clip)
+        except (ValueError, TypeError) as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/cast-photo")
+    def cast_photo(scene_id: str, object_id: str, photo: UploadFile = File(...), name: str = Form(""), body: str = Form(""), paint: str = Form("1")):
+        """v313: a figure is this person of Showrunner's cast."""
+        path = _temporary(photo, PICTURES)
+        try:
+            return service.give_photo(scene_id, object_id, path, name[:80], body, paint.strip() != "0")
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        finally:
+            path.unlink(missing_ok=True)
 
     @app.post("/api/scenes/{scene_id}/deepbump")
     def install_deepbump(scene_id: str):

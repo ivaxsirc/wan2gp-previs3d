@@ -160,7 +160,7 @@ button.small { padding: 1px 6px; font-size: 11px; }
 .job.error { border-color: var(--danger); }
 .job button { padding: 0 4px; border: 0; background: none; cursor: pointer; color: var(--muted); }
 .frames-strip { flex: 1; display: flex; gap: 10px; overflow-x: auto; padding-top: 8px; min-height: 0; }
-.frame { flex: 0 0 auto; display: flex; flex-direction: column; width: 210px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--stage-deep); overflow: hidden; }
+.frame { flex: 0 0 auto; display: flex; flex-direction: column; width: 262px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--stage-deep); overflow: hidden; }
 .frame .pics { position: relative; flex: 1; min-height: 0; display: flex; }
 .frame img { width: 100%; height: 100%; object-fit: contain; background: #151412; cursor: zoom-in; }
 .frame .tag { position: absolute; left: 6px; top: 6px; padding: 0 6px; border-radius: 2px; background: rgba(33, 31, 28, 0.85); font-size: 11.5px; }
@@ -198,6 +198,8 @@ button.small { padding: 1px 6px; font-size: 11px; }
 .ref-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center; min-width: 0; }
 .ref-label { grid-column: 1 / -1; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ref-fields select, .ref-fields input { width: 100%; }
+.ref-fields .ref-wide { grid-column: 1 / -1; }
+.ref-line { display: grid; grid-template-columns: 110px 1fr; gap: 6px; align-items: center; font-size: 12.5px; }
 .ref-row.unused { opacity: 0.45; }
 .note.warning { color: var(--tape); border-left: 3px solid var(--tape); padding-left: 8px; }
 .ref-remove { width: 28px; height: 28px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); cursor: pointer; font-size: 16px; line-height: 1; }
@@ -417,10 +419,27 @@ label.review-look.none.upload:hover { border-color: var(--tape); opacity: 1; }
 .guide a { color: inherit; text-decoration: underline; cursor: pointer; }
 .guide hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 
+/* v313: Showrunner's cast beside the set */
+.cast-row { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 12.5px; }
+.cast-row img, .cast-none { width: 34px; height: 34px; flex: none; border-radius: 50%; object-fit: cover; background: var(--raised); display: grid; place-items: center; }
+.cast-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cast-name em { font-style: normal; color: var(--tape); }
+/* v312: moving shots */
+.dialog:has(.film) { width: min(1120px, 96vw); }
+.film { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.film-view { flex: 1 1 480px; min-width: 280px; }
+.film-view canvas { width: 100%; display: block; background: #151412; border-radius: 6px; }
+.film-controls { flex: 1 1 360px; min-width: 300px; display: flex; flex-direction: column; gap: 4px; }
+.film progress { width: 100%; }
+.take { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; margin-top: 10px; }
+.take-videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.take-videos video { width: 100%; display: block; border-radius: 4px; background: #000; }
 /* v300: the portrait studio */
 .dialog:has(.studio) { width: min(1120px, 96vw); }
 .studio { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
 .studio-view { flex: 0 1 430px; min-width: 280px; }
+.studio-view.thing { flex-basis: 560px; }
+.studio-view canvas { background: repeating-conic-gradient(#77736d 0 25%, #8f8b84 0 50%) 0 0 / 20px 20px; }  /* seen behind a transparent backdrop */
 .studio-controls { flex: 1 1 380px; min-width: 300px; display: flex; flex-direction: column; gap: 4px; }
 .studio-controls .chips { flex-wrap: wrap; }
 .studio-controls input[type=range] { width: 100%; }
@@ -431,3 +450,4 @@ label.review-look.none.upload:hover { border-color: var(--tape); opacity: 1; }
 .face-sliders .face-group h4 { margin: 10px 0 4px; font-size: 13px; }
 .face-row { display: grid; grid-template-columns: 150px 1fr 44px; align-items: center; gap: 8px; font-size: 13px; }
 .face-row input[type=range] { width: 100%; }
+.review-list { margin: 10px 0; padding-left: 22px; } .review-list li { margin: 4px 0; } .review-list button.link { background: none; border: 0; padding: 0; color: inherit; text-align: left; cursor: pointer; text-decoration: underline; font: inherit; }

@@ -6630,16 +6630,26 @@ class PrevisService:
                 return target
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.with_suffix(".download")
-            try:
-                with urllib.request.urlopen(self.FACE_MODEL, timeout=60) as response, temporary.open("wb") as output:
-                    shutil.copyfileobj(response, output)
-                if temporary.stat().st_size < 1_000_000 or temporary.read_bytes()[:2] != b"PK":
-                    raise RuntimeError("the download was cut")
-                temporary.replace(target)
-            except Exception as error:
-                temporary.unlink(missing_ok=True)
-                raise RuntimeError(f"The face reader could not be downloaded ({error}). Download it by hand from {self.FACE_MODEL} into {target}.") from error
-        return target
+            # v317 (the user: «the download was cut»): only its size tells whether it is whole (its first bytes were looked at too, and that may
+            # have refused a good one); three tries, and what arrived is said. If all fail, the page asks Google for it itself (face.js)
+            problem = ""
+            for attempt in range(3):
+                try:
+                    request = urllib.request.Request(self.FACE_MODEL, headers={"User-Agent": "Mozilla/5.0", "Accept-Encoding": "identity"})
+                    with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
+                        expected = int(response.headers.get("Content-Length") or 0)
+                        shutil.copyfileobj(response, output)
+                    size = temporary.stat().st_size
+                    if size < 1_000_000 or (expected and size != expected):
+                        raise RuntimeError(f"{size} bytes arrived of {expected or 'about 3.7 million'}; it begins with {temporary.read_bytes()[:16]!r}")
+                    temporary.replace(target)
+                    return target
+                except Exception as error:  # noqa: BLE001 - said below
+                    problem = str(error)
+                    print(f"[Previs 3D] The face reader, try {attempt + 1}: {problem}")
+                    temporary.unlink(missing_ok=True)
+                    time.sleep(attempt)
+            raise RuntimeError(f"The face reader could not be downloaded ({problem}). Download it by hand from {self.FACE_MODEL} into {target}.")
 
     def keep_face_moves(self, scene_id: str, clip: dict[str, Any]) -> dict[str, Any]:
         """v315: a face's movement (web/js/face.js) → motions/face_*.json, checked."""

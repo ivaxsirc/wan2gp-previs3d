@@ -23,13 +23,18 @@ export const FACE_NAMES = [...new Set(Object.values(MAP).flat().map(([name]) => 
 // what a face at rest already reads as a little of (each person's lids and brows): the least of the clip is taken as rest
 const RESTING = /^(browDown|eyeSquint|eyeBlink|eyeWide|eyeLook|browInnerUp|browOuterUp|mouthPress|mouthRoll|mouthShrug|mouthPucker|mouthClose|mouthStretch|mouthLowerDown|mouthUpperUp|noseSneer)/;
 
+const GOOGLE = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 let reader = null;
 function loadReader(modelUrl) {
   if (!reader) reader = (async () => {
     const base = new URL('../vendor/mediapipe/', import.meta.url).href;
-    const answer = await fetch(modelUrl);
-    if (!answer.ok) throw new Error((await answer.json().catch(() => ({}))).detail || `HTTP ${answer.status}`);
-    const model = new Uint8Array(await answer.arrayBuffer());
+    let answer = await fetch(modelUrl), model = null;
+    if (!answer.ok) {  // v317: the server could not download it: the browser asks Google for it (only the reader; the video stays here)
+      const detail = (await answer.json().catch(() => ({}))).detail || `HTTP ${answer.status}`;
+      answer = await fetch(GOOGLE).catch(() => null);
+      model = answer?.ok ? new Uint8Array(await answer.arrayBuffer()) : null;
+      if (!model || model.length < 1e6) throw new Error(detail);
+    } else model = new Uint8Array(await answer.arrayBuffer());
     const {FaceLandmarker} = await import(`${base}vision_bundle.js`);
     const make = (delegate) => FaceLandmarker.createFromOptions({wasmLoaderPath: `${base}vision_wasm_internal.js`, wasmBinaryPath: `${base}vision_wasm_internal.wasm`},
       {baseOptions: {modelAssetBuffer: model.slice(), delegate}, runningMode: 'IMAGE', numFaces: 4, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true});

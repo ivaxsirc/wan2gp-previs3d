@@ -1,5 +1,8 @@
 # Previs 3D: versions / versions
 
+## v317
+- **El lector de cares ja no es queda a mitja baixada.** La comprovació del fitxer era massa estricta i podia rebutjar un fitxer bo. Ara ho prova tres vegades i, si WanGP no pot, el baixa el navegador. Si tot falla, l'error diu què ha arribat.
+
 ## v316
 - **Dibuix: anime, còmic, aquarel·la.** Cada fotograma té el botó nou **Dibuix**, al costat de «Realista», amb cinc estils: anime, anime senzill (línia neta i colors plans), còmic, aquarel·la i dibuixos en 3D. Parteix del fang o d'una imatge realista ja feta, i manté la càmera, el lloc, les postures i les expressions.
 - **Els mateixos personatges a tots els plans.** A partir del segon dibuix, copia el traç, la cara, el cabell i la roba d'un dibuix anterior del plató.

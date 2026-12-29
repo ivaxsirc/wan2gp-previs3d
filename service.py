@@ -6165,6 +6165,12 @@ class PrevisService:
                          "The whole body always in the frame, from the head to the feet, the feet on the floor, standing straight, the arms a "
                          "little away from the body. A plain light grey studio background, soft even light, no shadows on the wall. Silent.")
 
+    # v326: the head alone, large, turned round the same way
+    FACE_TURN_PROMPT = ("The person of <Picture 1>, the same face, hair and clothes, seen from the chest up and large in the frame, completely still like a statue on a turntable. The turntable turns them round once, "
+                        "slowly, at an even speed, in one single direction, to their left: the front, their right profile, the back of the head at the half of the video, their left profile, and on in the same direction until "
+                        "facing the camera again exactly as at the start. Never stopping, never turning back. The face calm, the mouth closed, the eyes open and looking straight ahead of the head, no blinking, the hair not moving. "
+                        "The camera does not move at all: no orbit, no zoom, no pan; the whole head always in the frame, at the same size. A plain light grey studio background, soft even light. Silent.")
+
     # v273 (OpenPersonGS's idea for a building): the camera goes round the house in the photo, for Scan a place (LingBot, WorldMirror)
     ORBIT_PROMPTS = {
         "arc": ("The building of <Picture 1>, exactly as it is: the same shape, storeys, walls, windows, doors, materials and colours, the same "
@@ -6263,7 +6269,7 @@ class PrevisService:
             if building:  # a house is wide: the frame lies down, and the scan wants more frames (H3: blocks of 17, +5)
                 size = "x".join(reversed(size.split("x")))
             # H3 makes its length in blocks of 17 frames (+5): 124 frames, about five seconds at 24 per second, as OpenPersonGS
-            settings = {"model_type": model, "prompt": self.ORBIT_PROMPTS[kind] if building else self.TURNAROUND_PROMPT, "resolution": size,
+            settings = {"model_type": model, "prompt": self.ORBIT_PROMPTS[kind] if building else self.FACE_TURN_PROMPT if kind == "face" else self.TURNAROUND_PROMPT, "resolution": size,
                         "video_length": 175 if building else 124}
             if fast:  # a distilled model is trained for its 8 steps at guidance 1
                 settings.update({"num_inference_steps": 8, "guidance_scale": 1.0})
@@ -14962,12 +14968,13 @@ class PrevisService:
         found.sort(key=lambda entry: -entry[0])
         return [(alone, words) for _, alone, words in found[:limit]]
 
-    def invent_person(self, scene_id: str, object_id: str, text: str = "") -> dict[str, Any]:
+    def invent_person(self, scene_id: str, object_id: str, text: str = "", clothes: str | None = None) -> dict[str, Any]:
         """v323: somebody who does not exist, from words: their portrait becomes the figure's photo, for the film, the drawings and the face's preview."""
         figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id and item.get("type") == "figure"), None)
         if figure is None:
             raise ValueError("Choose a figure first.")
         said = re.sub(r"\s+", " ", str(text or figure.get("description") or "")).strip()[:500]
+        worn = re.sub(r"\s+", " ", str(figure.get("clothes") if clothes is None else clothes) or "").strip()[:300]
 
         def work(job: Job) -> dict[str, Any]:
             who = {"woman": "adult woman", "man": "adult man", "child": "girl" if figure.get("girl") else "boy"}.get(str(figure.get("body") or ""), "adult person")
@@ -14983,15 +14990,54 @@ class PrevisService:
             settings = edit_settings(self.config(), model, "3:4", prompt, [])
             settings.pop("image_refs", None)
             settings["video_prompt_type"] = ""
-            made = next((path for path in self._generate(job, settings, 0.05, 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+            made = next((path for path in self._generate(job, settings, 0.05, 0.5) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
             if made is None:
                 raise RuntimeError("The image model made no picture.")
             kept = self.store.keep_file(scene_id, made, "plates", "invented_person")
-            change = {"photo": kept, "photo_before": "", "sheets": {}}
+            made_of = {"portrait": kept}
+            # v326: and the whole of them, dressed, ready to be turned round
+            job.update(text="The same person, whole body")
+            wearing = self._english(job, worn).rstrip(". ") or "a plain fitted long-sleeved top, straight trousers and simple shoes"
+            whole = (f"The same person as in <image1>: exactly the same face, hair and age. A full-length studio photograph from head to feet, standing straight, facing the camera, wearing {wearing}. The legs a little apart, "
+                     f"the arms straight and held well away from the body, the hands open and touching nothing. The whole body in the frame with some space above the head and below the feet, on a plain light grey background, soft even light. No text.")
+            try:
+                body = edit_settings(self.config(), model, "9:16", whole, [str(rgb_copy(self.store.resolve(scene_id, kept)))])
+                if model == "h3":
+                    body["prompt"] = whole.replace("<image1>", "<Picture 1>")
+                full = next((path for path in self._generate(job, body, 0.5, 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+                if full is not None:
+                    made_of["body"] = self.store.keep_file(scene_id, full, "plates", "invented_body")
+            except RuntimeError as error:
+                if job.cancelled:
+                    raise
+                print(f"[Previs 3D] The invented person's whole body could not be made: {error}")
+            change = {"photo": kept, "photo_before": "", "sheets": {}, "invented": made_of}
             self.store.patch_objects(scene_id, [{"id": object_id, **change}], author="models")
             return {"object": object_id, "change": change}
 
         return self._start("sheet", scene_id, f"Character: {figure.get('name') or 'figure'}", work)
+
+    def invented_turn(self, scene_id: str, object_id: str, part: str) -> dict[str, Any]:
+        """v326: the turn video of an invented person's face or body."""
+        figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id), None)
+        source = ((figure or {}).get("invented") or {}).get("portrait" if part == "face" else "body")
+        if not source or not (self.store.folder(scene_id) / source).is_file():
+            raise ValueError("Invent the person first.")
+        return self.turnaround(scene_id, self.store.resolve(scene_id, source), "face" if part == "face" else "person")
+
+    def invented_files(self, scene_id: str, object_id: str) -> Path:
+        """v326: the pictures and videos of an invented person, in one zip."""
+        import zipfile
+        figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id), None)
+        made = (figure or {}).get("invented") or {}
+        files = {key: self.store.folder(scene_id) / path for key, path in made.items() if (self.store.folder(scene_id) / path).is_file()}
+        if not files:
+            raise ValueError("Invent the person first.")
+        target = self.store.folder(scene_id) / "plates" / f"invented_{object_key(object_id)}.zip"
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as archive:
+            for key, path in files.items():
+                archive.write(path, f"{key}{path.suffix}")
+        return target
 
     def character_sheet(self, scene_id: str, object_id: str, style: str, model: str = "", text: str = "") -> dict[str, Any]:
         """v322 (the user: «the faces are what we lack»): the figure's person as a drawn character, from their photo: the head from the front, three-quarters

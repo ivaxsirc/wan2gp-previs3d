@@ -155,6 +155,11 @@ def normalize_object(raw: Any, taken: set[str]) -> dict[str, Any] | None:
             if acting.startswith("motions/") and acting.endswith(".mp4") and ".." not in acting:
                 item["face_acting"] = acting
             item["face_moves_body"] = bool(raw.get("face_moves_body"))  # read from the same video as the body: they go together
+        made = raw.get("invented")  # v326: an invented person's pictures: portrait, body, and the turn videos of each
+        if isinstance(made, dict):
+            kept = {key: _text(made.get(key), 300) for key in ("portrait", "body", "face_turn", "body_turn") if str(made.get(key) or "").startswith("plates/") and ".." not in str(made.get(key))}
+            if kept:
+                item["invented"] = kept
         sheets = raw.get("sheets")  # v322: the person as a drawn character, one sheet for each style
         if isinstance(sheets, dict):
             kept = {str(style)[:24]: _text(path, 300) for style, path in list(sheets.items())[:12] if str(path).startswith("plates/") and ".." not in str(path)}

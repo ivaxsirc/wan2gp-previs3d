@@ -748,12 +748,27 @@ def create_app(service) -> FastAPI:
             raise HTTPException(400, str(error)) from error
 
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/invent")
-    def invent_person(scene_id: str, object_id: str, text: str = Body("", embed=True)):
+    def invent_person(scene_id: str, object_id: str, text: str = Body("", embed=True), clothes: str | None = Body(None, embed=True)):
         """v323: a person who does not exist, from words, for a figure."""
         try:
-            return service.invent_person(scene_id, object_id, text)
+            return service.invent_person(scene_id, object_id, text, clothes)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/invented-turn")
+    def invented_turn(scene_id: str, object_id: str, part: str = Body("body", embed=True)):
+        """v326: the turn video of an invented person's face or body."""
+        try:
+            return service.invented_turn(scene_id, object_id, part)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.get("/api/scenes/{scene_id}/objects/{object_id}/invented.zip")
+    def invented_files(scene_id: str, object_id: str):
+        try:
+            return FileResponse(service.invented_files(scene_id, object_id), filename="persona_inventada.zip")
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from error
 
     @app.post("/api/scenes/{scene_id}/objects/{object_id}/sheet")
     def character_sheet(scene_id: str, object_id: str, style: str = Body(..., embed=True), model: str = Body("", embed=True), text: str = Body("", embed=True)):

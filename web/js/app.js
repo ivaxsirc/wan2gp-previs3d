@@ -11,7 +11,7 @@ import {ASPECTS as LOOK_ASPECTS, rolePhrases, roleLines, sharedAspects, textureL
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '325';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '326';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -1403,6 +1403,62 @@ function movesDialog(item) {
     }}, t('Read the movement'))));
 }
 
+// v326 (the user: «where is this menu?»): a person who does not exist, all in one window: how they are, their face and body, and the two turns
+function inventDialog(first) {
+  const id = first.id, look = h('textarea', {class: 'field', style: 'min-height:54px', placeholder: t('E.g. 25 years old, dark skin, curly shoulder-length hair, freckles, a small nose')});
+  const clothes = h('textarea', {class: 'field', style: 'min-height:40px', placeholder: t('E.g. a white shirt, jeans and trainers')});
+  look.value = first.description || '';
+  clothes.value = first.clothes || '';
+  const pictures = h('div', {class: 'invented-pictures'}), status = h('p', {class: 'note'});
+  const busy = {what: ''};
+  const run = async (what, start, done) => {
+    busy.what = what;
+    draw();
+    try {
+      await save();
+      const job = await start();
+      state.jobs.push(job);
+      renderJobs();
+      pollJobs();
+      const ended = await waitForJob(job.id);
+      if (ended.status !== 'done') throw new Error(ended.error || t('It could not be made.'));
+      await done(ended.result);
+    } catch (error) { fail(error); }
+    busy.what = '';
+    draw();
+  };
+  const turn = (part) => run(part === 'face' ? t('Turning the face: a few minutes…') : t('Turning the body: a few minutes…'), () => api.inventedTurn(state.scene.id, id, part), (result) => {
+    const item = findObject(id);
+    if (item) changeObject(item, {invented: {...item.invented, [`${part}_turn`]: result.video}});
+    if (result.back_and_forth) toast(t('The video turned back halfway instead of going all the way round: make it again.'), 'error');
+  });
+  const draw = () => {
+    const item = findObject(id), made = item?.invented || {}, off = Boolean(busy.what);
+    const url = (path) => api.fileUrl(state.scene.id, path);
+    status.textContent = busy.what;
+    pictures.replaceChildren(...[
+      made.portrait ? h('figure', {}, h('img', {src: url(made.portrait), alt: t('Face')}), h('figcaption', {}, t('Face'))) : null,
+      made.body ? h('figure', {}, h('img', {src: url(made.body), alt: t('Body')}), h('figcaption', {}, t('Body'))) : null,
+      ...[['face', t('Turn of the face')], ['body', t('Turn of the body')]].map(([part, label]) => (made[part === 'face' ? 'portrait' : 'body'] ? h('figure', {},
+        made[`${part}_turn`] ? h('video', {src: url(made[`${part}_turn`]), autoplay: true, loop: true, muted: true, playsinline: true}) : h('div', {class: 'nobody'}, '↻'),
+        h('figcaption', {}, h('button', {type: 'button', class: made[`${part}_turn`] ? 'plain small' : 'primary small', disabled: off, onclick: () => turn(part)}, made[`${part}_turn`] ? `${label} ↻` : label))) : null))].filter(Boolean));
+    go.disabled = off;
+    go.textContent = made.portrait ? t('Invent someone else') : t('Invent them');
+    zip.hidden = !made.portrait;
+  };
+  const go = h('button', {class: 'primary', type: 'button', onclick: () => {
+    const item = findObject(id);
+    if (item.photo && !invented(item) && !window.confirm(t('The photo of {name} will be changed for the invented person. Go on?', {name: item.name}))) return;
+    if (look.value.trim() !== (item.description || '') || clothes.value.trim() !== (item.clothes || '')) changeObject(item, {description: look.value.trim(), clothes: clothes.value.trim()});
+    run(t('Inventing the person: first the face, then the whole body…'), () => api.inventPerson(state.scene.id, id, look.value.trim(), clothes.value.trim()), (result) => { const now = findObject(id); if (now) changeObject(now, result.change); });
+  }});
+  const zip = h('button', {class: 'plain', type: 'button', onclick: () => { const link = h('a', {href: api.inventedZip(state.scene.id, id), download: ''}); document.body.append(link); link.click(); link.remove(); }}, t('Download it all (zip)'));
+  openDialog(h('h3', {}, t('Invent someone: {name}', {name: first.name})), h('p', {class: 'note'}, t('A realistic person who does not exist, for this figure. Man, woman, age and hair are the ones of «Body and clothes»; the rest, say it here.')),
+    fieldRow(t('How they are'), look), fieldRow(t('What they wear'), clothes), pictures, status,
+    h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: () => { closeDialog(); renderInspector(); }}, t('Close')), zip, go)).classList.add('wide');
+  draw();
+}
+
 // v319: so many options, in five tabs; the one open stays open for the next figure too
 const FIGURE_TABS = () => ({who: t('Who it is'), body: t('Body and clothes'), pose: t('Pose and place'), face: t('Face'), moves: t('Movement')});
 try { state.figureTab = localStorage.getItem('previs3d:figure-tab') || 'who'; } catch { state.figureTab = 'who'; }
@@ -1433,6 +1489,9 @@ function renderFigureFields(panel, item, place) {
     h('button', {class: 'plain small', type: 'button', onclick: (event) => myPosesMenu(event.currentTarget, item)}, t('Use one…')),
     h('button', {class: 'plain small', type: 'button', onclick: () => savePoseDialog(item)}, t('Keep this pose…'))),
     t('Poses you kept, for any figure of any set')));
+  who.append(fieldRow(t('Invented person'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    h('button', {class: 'primary small', type: 'button', onclick: () => inventDialog(item)}, item.invented ? t('See them…') : t('Invent someone…'))),
+    t('A realistic person who does not exist: face, body and their two turn videos')));
   who.append(fieldRow(t('Portrait studio'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     h('button', {class: 'plain small', type: 'button', onclick: () => studioDialog(item)}, t('Open the studio…'))),
     t('Alone on a backdrop: front, ¾, profile and back; clay, wireframe or skeleton; pictures to save')));
@@ -1449,7 +1508,7 @@ function renderFigureFields(panel, item, place) {
   const photoInput = h('input', {type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
     const file = photoInput.files?.[0];
     if (!file) return;
-    try { changeObject(item, {photo: (await api.uploadPlate(state.scene.id, file)).src, photo_before: ''}); renderInspector(); } catch (error) { fail(error); }
+    try { changeObject(item, {photo: (await api.uploadPlate(state.scene.id, file)).src, photo_before: '', invented: null}); renderInspector(); } catch (error) { fail(error); }
   }});
   who.append(fieldRow(t('Real photo'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     item.photo ? h('img', {src: api.fileUrl(state.scene.id, item.photo), alt: '', style: 'max-height:72px;border-radius:4px'}) : null, photoInput,

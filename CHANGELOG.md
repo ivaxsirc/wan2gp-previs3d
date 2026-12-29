@@ -1,5 +1,8 @@
 # Previs 3D: versions / versions
 
+## v326
+- **Inventa algú…**, ara a la pestanya **Qui és** de cada figura. En una sola finestra: escrius com és i com va vestida, i en surt la cara gran i el cos sencer de la mateixa persona. Des d'allà es fan el **gir de cara** i el **gir de cos**, i es pot baixar tot en un zip.
+
 ## v325
 - **Els personatges 3D ja no s'esquincen.** Si la figura estava girada quan se li posava el personatge, la malla quedava lligada a l'esquelet amb un quart de volta de diferència, i en moure-la es trencava.
 - **Vestits llargs.** La faldilla va amb els malucs i les cames com una sola tela, no se l'enduen les mans que hi reposaven, i en estirar la persona cau a terra. Una cua llarga ja no descentra el cos.

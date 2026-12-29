@@ -1,5 +1,9 @@
 # Previs 3D: versions / versions
 
+## v327
+- **Foto de la cara.** A **Qui és**, al costat de la foto real i de la foto de la roba, ara també pots triar la cara sola, ben gran. D'aquí surten el personatge dibuixat, els estils dibuixats i «Mira-ho a la foto».
+- La **foto de la roba** també es fa servir a **Estil**, quan parteixes del fang.
+
 ## v326
 - **Inventa algú…**, ara a la pestanya **Qui és** de cada figura. En una sola finestra: escrius com és i com va vestida, i en surt la cara gran i el cos sencer de la mateixa persona. Des d'allà es fan el **gir de cara** i el **gir de cos**, i es pot baixar tot en un zip.
 

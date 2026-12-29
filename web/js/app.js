@@ -11,7 +11,7 @@ import {ASPECTS as LOOK_ASPECTS, rolePhrases, roleLines, sharedAspects, textureL
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '326';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '327';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -1193,7 +1193,7 @@ function hideActing() {
 }
 function renderActing() {
   const item = state.scene && findSelection();
-  if (!acting.on || item?.type !== 'figure' || !item.photo || !state.status?.liveportrait) { hideActing(); return; }
+  if (!acting.on || item?.type !== 'figure' || !(item.face_photo || item.photo) || !state.status?.liveportrait) { hideActing(); return; }
   if (!acting.node) {
     acting.picture = h('img', {alt: t('The photo with the face of the figure')});
     acting.video = h('video', {loop: true, muted: true, playsinline: true, hidden: true});
@@ -1221,12 +1221,12 @@ function renderActing() {
       try {
         await save();
         const kept = await api.keepPhotoFace(state.scene.id, item.id, moment);
-        changeObject(item, {photo: kept.photo, photo_before: item.photo_before || item.photo, expression: item.expression});
+        changeObject(item, {[item.face_photo ? 'face_photo' : 'photo']: kept.photo, photo_before: item.photo_before || item.face_photo || item.photo, expression: item.expression});
         setActing(false);  // that photo already has the expression: moved again it would have it twice
         toast(t('This face is now the photo of {name}.', {name: item.name}));
       } catch (error) { fail(error); renderActing(); }
     }}, t('Use this face for the picture'))].filter(Boolean));
-  const shown = JSON.stringify([state.scene.id, item.id, item.photo, moment === null ? item.expression || '' : [item.face_moves, moment, item.face_moves_strength, item.face_moves_head]]);
+  const shown = JSON.stringify([state.scene.id, item.id, item.face_photo || item.photo, moment === null ? item.expression || '' : [item.face_moves, moment, item.face_moves_strength, item.face_moves_head]]);
   if (shown === acting.shown) return;
   acting.shown = shown;
   showVideo(false);
@@ -1251,10 +1251,10 @@ function renderActingFields(panel, item) {
     !ready ? h('button', {class: 'plain small', type: 'button', disabled: loading, onclick: async () => {
       try { state.jobs.push(await api.installLiveportrait(state.scene.id)); renderJobs(); pollJobs(); renderInspector(); } catch (error) { fail(error); }
     }}, loading ? t('Downloading {name}…', {name: 'LivePortrait'}) : t('Download LivePortrait')) : null,
-    ready && item.photo ? h('button', {class: acting.on ? 'primary small' : 'plain small', type: 'button', onclick: () => setActing(!acting.on)}, acting.on ? t('Hide it') : t('See it on the photo')) : null,
-    ready && !item.photo ? h('span', {class: 'note'}, t('Give it a real photo first, in «Who it is»')) : null,
-    item.photo_before ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {photo: item.photo_before, photo_before: ''}); renderInspector(); }}, t('Put the first photo back')) : null),
-    !ready ? t('To see the real photo of the person make this face (downloaded once)') : item.photo ? t('The real photo of the person makes this face, beside the set') : t('Give it a real photo first, in «Who it is»')));
+    ready && (item.face_photo || item.photo) ? h('button', {class: acting.on ? 'primary small' : 'plain small', type: 'button', onclick: () => setActing(!acting.on)}, acting.on ? t('Hide it') : t('See it on the photo')) : null,
+    ready && !item.face_photo && !item.photo ? h('span', {class: 'note'}, t('Give it a real photo first, in «Who it is»')) : null,
+    item.photo_before ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {[item.face_photo ? 'face_photo' : 'photo']: item.photo_before, photo_before: ''}); renderInspector(); }}, t('Put the first photo back')) : null),
+    !ready ? t('To see the real photo of the person make this face (downloaded once)') : item.face_photo || item.photo ? t('The real photo of the person makes this face, beside the set') : t('Give it a real photo first, in «Who it is»')));
 }
 
 function renderFaceMovesFields(panel, item) {
@@ -1515,6 +1515,16 @@ function renderFigureFields(panel, item, place) {
     h('button', {class: 'plain small', type: 'button', onclick: () => photoInput.click()}, item.photo ? t('Another…') : t('Choose…')),
     item.photo ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {photo: '', photo_before: ''}); renderInspector(); }}, t('Remove')) : null),
     t('Given to the realistic picture as this person')));
+  // v327 (the user: «I can choose a photo of the person and of the clothes: why not of the face?»)
+  const faceInput = h('input', {type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+    if (!faceInput.files?.[0]) return;
+    try { changeObject(item, {face_photo: (await api.uploadPlate(state.scene.id, faceInput.files[0])).src, photo_before: ''}); renderInspector(); } catch (error) { fail(error); }
+  }});
+  who.append(fieldRow(t('Photo of the face'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    item.face_photo ? h('img', {src: api.fileUrl(state.scene.id, item.face_photo), alt: '', style: 'max-height:72px;border-radius:4px'}) : null, faceInput,
+    h('button', {class: 'plain small', type: 'button', onclick: () => faceInput.click()}, item.face_photo ? t('Another…') : t('Choose…')),
+    item.face_photo ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {face_photo: '', photo_before: ''}); renderInspector(); }}, t('Remove')) : null),
+    t('The face alone, large. For the drawn styles and «See it on the photo». Without it, the face is taken from the real photo')));
   // v299 (the user: «the face the right one, and the clothes the ones you want or the reference image's»): what the person wears, in words
   // or from a photo of the clothes, instead of the clothes of her own photo
   who.append(fieldRow(t('Clothes'), textInput(item.clothes || '', (value) => changeObject(item, {clothes: value, ...swimOutfit(item, value)}),
@@ -7286,23 +7296,24 @@ function drawDialog(frame, version = (frame.realistic || []).length - 1) {
   const showCharacters = () => {
     if (!characters.isConnected && refreshCharacters === showCharacters && characters.childElementCount) { refreshCharacters = null; return; }
     characters.replaceChildren(...people.map((id) => findObject(id)).filter((item) => item?.type === 'figure').map((item) => {
+      const portrait = style === 'film' ? (invented(item) ? item.photo : '') : item.face_photo || item.photo;
       const sheet = item.sheets?.[style], working = state.jobs.some((job) => job.kind === 'sheet' && job.label === `Character: ${item.name || 'figure'}` && ['queued', 'running'].includes(job.status));
       const input = h('input', {type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
         if (!input.files?.[0]) return;
-        try { changeObject(item, {photo: (await api.uploadPlate(state.scene.id, input.files[0])).src, photo_before: ''}); showCharacters(); } catch (error) { fail(error); }
+        try { changeObject(item, {face_photo: (await api.uploadPlate(state.scene.id, input.files[0])).src, photo_before: ''}); showCharacters(); } catch (error) { fail(error); }
       }});
       return h('div', {class: 'draw-character'},
         sheet ? h('img', {class: 'sheet', src: api.fileUrl(state.scene.id, sheet), alt: item.name, title: t('Open it large'), onclick: () => window.open(api.fileUrl(state.scene.id, sheet), '_blank')})
-          : item.photo ? h('img', {src: api.fileUrl(state.scene.id, item.photo), alt: item.name}) : h('div', {class: 'nobody'}, '?'),
+          : portrait ? h('img', {src: api.fileUrl(state.scene.id, portrait), alt: item.name}) : h('div', {class: 'nobody'}, '?'),
         h('b', {}, item.name), input,
         textInput(item.description || '', (value) => changeObject(item, {description: value}), {placeholder: t('How they are: age, hair, face…')}),
-        style === 'film' && item.photo && !invented(item) ? h('span', {class: 'note'}, t('In film, someone invented is used, not the real photo.')) : null,
-        h('div', {class: 'actions'}, h('button', {type: 'button', class: 'plain small', onclick: () => input.click()}, item.photo ? t('Another photo…') : t('Photo…')),
-          h('button', {type: 'button', class: item.photo && (style !== 'film' || invented(item)) ? 'plain small' : 'primary small', disabled: working, title: t('A person who does not exist, from those words'), onclick: async () => {
+        style === 'film' && (item.face_photo || item.photo) && !invented(item) ? h('span', {class: 'note'}, t('In film, someone invented is used, not the real photo.')) : null,
+        h('div', {class: 'actions'}, h('button', {type: 'button', class: 'plain small', onclick: () => input.click()}, portrait ? t('Another face…') : t('Photo of the face…')),
+          h('button', {type: 'button', class: portrait ? 'plain small' : 'primary small', disabled: working, title: t('A person who does not exist, from those words'), onclick: async () => {
             if (item.photo && !invented(item) && !window.confirm(t('The photo of {name} will be changed for the invented person. Go on?', {name: item.name}))) return;
             try { await save(); state.jobs.push(await api.inventPerson(state.scene.id, item.id, item.description || '')); renderJobs(); pollJobs(); showCharacters(); } catch (error) { fail(error); }
           }}, invented(item) ? t('Invent someone else') : t('Invent someone')),
-          item.photo && (style !== 'film' || invented(item)) ? h('button', {type: 'button', class: sheet ? 'plain small' : 'primary small', disabled: working, onclick: async () => {
+          portrait ? h('button', {type: 'button', class: sheet ? 'plain small' : 'primary small', disabled: working, onclick: async () => {
             try { await save(); state.jobs.push(await api.characterSheet(state.scene.id, item.id, style, model.value, '')); renderJobs(); pollJobs(); showCharacters(); } catch (error) { fail(error); }
           }}, working ? t('Drawing…') : sheet ? t('Draw it again') : t('Draw the character')) : null,
           sheet ? h('button', {type: 'button', class: 'plain small', title: t('This style without a fixed character'), onclick: () => { const sheets = {...item.sheets}; delete sheets[style]; changeObject(item, {sheets}); showCharacters(); }}, '✕') : null));

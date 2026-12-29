@@ -122,6 +122,8 @@ def normalize_object(raw: Any, taken: set[str]) -> dict[str, Any] | None:
         item["pose_photo"] = _text(raw.get("pose_photo"), 300)  # v224: the photo its pose was taken from
         if raw.get("photo_before"):  # v320: the photo before one of its faces was chosen
             item["photo_before"] = _text(raw.get("photo_before"), 300)
+        if raw.get("face_photo"):  # v327: her face alone, large: who she is, for the characters, the drawings and the photo that acts
+            item["face_photo"] = _text(raw.get("face_photo"), 300)
         item["photo"] = _text(raw.get("photo"), 300)  # v214: a real photo of the person (a file in the scene), for the realistic picture
         item["model"] = _text(raw.get("model"), 300)  # v216: the character's mesh, made from its photos (character.js puts it on the skeleton)
         item["animation"] = _text(raw.get("animation"), 300)  # v227: its motion from a video (ActionMesh V2): an animated GLB

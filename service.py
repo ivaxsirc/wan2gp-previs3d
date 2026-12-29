@@ -5163,6 +5163,13 @@ DRAW_STYLES = {
 }
 # v323: an invented person's picture: the film style takes its people only from these, never from the photo of somebody real
 INVENTED = "plates/invented_"
+
+
+def face_picture(figure: dict[str, Any]) -> str:
+    """v327: the picture that says who a figure is: the photo of the face alone when there is one, else the person's photo."""
+    return str(figure.get("face_photo") or figure.get("photo") or "")
+
+
 EXPRESSION_WORDS = {"smile": "a soft closed-mouth smile", "grin": "a broad smile showing the teeth", "laugh": "laughing, the mouth open",
                     "surprise": "surprised, the eyebrows raised and the mouth open", "pucker": "puckered lips", "frown": "frowning, the brows drawn together",
                     "sad": "a sad face, the corners of the mouth turned down", "angry": "an angry face", "squint": "squinting",
@@ -12351,9 +12358,9 @@ class PrevisService:
         """(figure, editor, the largest face prepared, the picture): the photo cut round the face, unless whole. Call it holding self._gpu."""
         from PIL import Image, ImageOps
         figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id and item.get("type") == "figure"), None)
-        if figure is None or not figure.get("photo"):
+        if figure is None or not face_picture(figure):
             raise ValueError("Give the figure a real photo first (Who it is → Real photo).")
-        path = self.store.resolve(scene_id, figure["photo"])
+        path = self.store.resolve(scene_id, face_picture(figure))
         with Image.open(path) as opened:
             image = ImageOps.exif_transpose(opened).convert("RGB")
         image.thumbnail((4096, 4096))
@@ -12456,7 +12463,7 @@ class PrevisService:
         if not self.liveportrait_ready():
             raise ValueError("Download LivePortrait first: Models → Faces with sliders.")
         figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id and item.get("type") == "figure"), None)
-        if figure is None or not figure.get("photo"):
+        if figure is None or not face_picture(figure):
             raise ValueError("Give the figure a real photo first (Who it is → Real photo).")
         if not figure.get("face_moves"):
             raise ValueError("Give the figure the face of a video first.")
@@ -12491,7 +12498,7 @@ class PrevisService:
                     raise RuntimeError(f"The video could not be written: {done.stderr[-300:]}")
             finally:
                 shutil.rmtree(folder, ignore_errors=True)
-            return {"object": object_id, "acting": f"motions/{target.name}", "of": {"photo": figure["photo"], "face_moves": figure["face_moves"]}, "own": motion is not None}
+            return {"object": object_id, "acting": f"motions/{target.name}", "of": {"photo": face_picture(figure), "face_moves": figure["face_moves"]}, "own": motion is not None}
 
         return self._start("acting", scene_id, f"The photo acts: {figure.get('name') or 'figure'}", work)
 
@@ -15011,7 +15018,7 @@ class PrevisService:
                 if job.cancelled:
                     raise
                 print(f"[Previs 3D] The invented person's whole body could not be made: {error}")
-            change = {"photo": kept, "photo_before": "", "sheets": {}, "invented": made_of}
+            change = {"photo": kept, "photo_before": "", "face_photo": "", "sheets": {}, "invented": made_of}
             self.store.patch_objects(scene_id, [{"id": object_id, **change}], author="models")
             return {"object": object_id, "change": change}
 
@@ -15047,9 +15054,10 @@ class PrevisService:
             raise ValueError("Choose a figure first.")
         if style not in DRAW_STYLES:
             raise ValueError("Choose a style.")
-        if not figure.get("photo") or not (self.store.folder(scene_id) / figure["photo"]).is_file():
+        portrait = str(figure.get("photo") or "") if style == "film" else face_picture(figure)  # the film style never takes a real person's face
+        if not portrait or not (self.store.folder(scene_id) / portrait).is_file():
             raise ValueError("Give the figure a real photo first (Who it is → Real photo).")
-        if style == "film" and not str(figure["photo"]).startswith(INVENTED):
+        if style == "film" and not portrait.startswith(INVENTED):
             raise ValueError("In film, the character is an invented person: press «Invent someone».")
         model = model if model in EDIT_MODELS else "qwen_image_21_turbo_7B"
 
@@ -15063,7 +15071,7 @@ class PrevisService:
                       f"the eyes and eyebrows, the nose, the mouth, the hairline, the hairstyle and hair colour, and the apparent age. Exactly the same face and hair in the three drawings.{' The ' + who + ': ' + more + '.' if more else ''} "
                       f"Plain simple collar. {'Three real photographs of the same person in the same soft light' if style == 'film' else 'Drawn, not a photograph'}; no text, no labels, no watermark.")
             job.update(text="Drawing the character", progress=0.02)
-            settings = edit_settings(self.config(), model, "16:9", prompt, [str(rgb_copy(self.store.resolve(scene_id, figure["photo"])))], lora_scale=0.0)
+            settings = edit_settings(self.config(), model, "16:9", prompt, [str(rgb_copy(self.store.resolve(scene_id, portrait)))], lora_scale=0.0)
             if model != "h3":
                 settings.update({"activated_loras": [], "loras_multipliers": ""})
             made = next((path for path in self._generate(job, settings, 0.05, 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
@@ -15192,9 +15200,9 @@ class PrevisService:
         shown = sorted((entry for entry in frame.get("figures") or [] if entry.get("visible", True) and entry["id"] in objects), key=lambda entry: float(entry.get("x", 0.5)))
         had = {item["id"] for item in people}
         if clay:
-            people += [{**objects[entry["id"]], "photo": now[entry["id"]]["photo"]} for entry in shown if entry["id"] not in had and (now.get(entry["id"]) or {}).get("photo") and (self.store.folder(scene_id) / now[entry["id"]]["photo"]).is_file()]
+            people += [{**objects[entry["id"]], "photo": face_picture(now[entry["id"]])} for entry in shown if entry["id"] not in had and face_picture(now.get(entry["id"]) or {}) and (self.store.folder(scene_id) / face_picture(now[entry["id"]])).is_file()]
         for item in people:  # the photo as it is now (given after the capture too)
-            item["photo"] = (now.get(item["id"]) or item).get("photo") or item["photo"]
+            item["photo"] = (str((now.get(item["id"]) or item).get("photo") or "") if film else face_picture(now.get(item["id"]) or item)) or item["photo"]
         if film:
             people = [item for item in people if str(item["photo"]).startswith(INVENTED)]
         folder = self.store.folder(scene_id)
@@ -15220,7 +15228,7 @@ class PrevisService:
                 where = lambda index: "" if len(shown) == 1 else f" ({['first', 'second', 'third', 'fourth', 'fifth', 'sixth'][index]} from the left)" if index < 6 else ""  # noqa: E731
                 photos = {item["id"]: item["photo"] for item in people}
                 for index, entry in enumerate(shown):
-                    item = {**objects[entry["id"]], **{key: value for key, value in (now.get(entry["id"]) or {}).items() if key in ("description", "clothes", "expression", "body", "girl", "outfit", "human")}}
+                    item = {**objects[entry["id"]], **{key: value for key, value in (now.get(entry["id"]) or {}).items() if key in ("description", "clothes", "clothes_photo", "expression", "body", "girl", "outfit", "human")}}
                     words = [self._english(job, str(item.get(key) or "")).rstrip(". ") for key in ("description", "clothes")]
                     feeling = expression_words(item.get("expression"))
                     said = "; ".join(filter(None, [words[0], f"wearing {words[1]}" if words[1] else "", self._english(job, feeling) if feeling else ""]))
@@ -15233,16 +15241,20 @@ class PrevisService:
                         continue
                     traits = ", ".join(filter(None, [sex, hair if not sheet and entry["id"] not in photos else ""]))
                     line = f"The {kind}{where(index)}{' (' + traits + ')' if traits else ''}{': ' + said if said else ''}."
+                    worn = str(item.get("clothes_photo") or "")
+                    if clay and worn and (folder / worn).is_file() and len(refs) < most:  # v327: the photo of the clothes too
+                        refs.append(str(rgb_copy(folder / worn)))
+                        line += f" They wear the clothes of {named(len(refs))}: only the clothes, not that picture's person, pose or background."
                     if sheet and len(refs) < most:
                         refs.append(str(rgb_copy(self.store.resolve(scene_id, sheet))))
                         line += (f" This is the character of the character sheet {named(len(refs))}: {'show' if film else 'draw'} exactly that character's face, features and hairstyle, turned to the angle of this shot"
-                                 f"{'' if clay else ', in place of the face and hair they have now'}; the pose, the gaze and the clothes stay those of this shot, and the sheet's layout is not copied.")
+                                 f"{'' if clay else ', in place of the face and hair they have now'}; the pose and the gaze stay those of this shot{'' if clay and worn else ', and so do the clothes'}, and the sheet's layout is not copied.")
                         lines.append(line)
                         continue
                     if entry["id"] in photos and len(refs) < most:
                         refs.append(str(rgb_copy(self.store.resolve(scene_id, photos[entry["id"]]))))
                         line += f" Their likeness (face, hair{'' if words[1] else ', clothes'}) is the person of {named(len(refs))}{'' if film else ', drawn in this style'}; not that picture's pose or background."
-                    if said or traits or entry["id"] in photos:
+                    if said or traits or worn or entry["id"] in photos:
                         lines.append(line)
             more = self._english(job, re.sub(r"\s+", " ", str(options.get("text") or "")).strip()[:600]).rstrip(". ")
             if more:

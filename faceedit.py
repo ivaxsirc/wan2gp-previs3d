@@ -118,6 +118,39 @@ class FaceEditor:
             self.cache[key] = prepared
         return prepared
 
+    def read_motion(self, crops: list[np.ndarray]) -> dict[str, np.ndarray]:
+        """v320: how an acting face moves: its rotation and expression in every picture (256×256, RGB, the face in the middle)."""
+        import torch
+        from .liveportrait.utils.camera import get_rotation_matrix
+        turns, faces = [], []
+        with torch.no_grad():
+            for start in range(0, len(crops), 16):
+                several = torch.from_numpy(np.stack(crops[start:start + 16]).astype(np.float32) / 255.0).permute(0, 3, 1, 2)
+                info = self.wrapper.get_kp_info(several.to(self.wrapper.device))
+                turns.append(get_rotation_matrix(info["pitch"], info["yaw"], info["roll"]).float().cpu().numpy())
+                faces.append(info["exp"].float().cpu().numpy())
+        return {"turn": np.concatenate(turns), "face": np.concatenate(faces)}
+
+    def act(self, prepared: Prepared, motion: dict[str, np.ndarray], index: int, rest: int, strength: float = 1.0, head: bool = True) -> np.ndarray:
+        """The picture's face as the actor's in picture `index`, counted from the actor at rest (LivePortrait's relative motion)."""
+        import torch
+        from .liveportrait.utils.camera import get_rotation_matrix
+        from .liveportrait.utils.crop import paste_back
+        wrapper, device, info = self.wrapper, self.wrapper.device, prepared.info
+        with torch.no_grad():
+            turn = get_rotation_matrix(info["pitch"], info["yaw"], info["roll"]).to(device).float()
+            if head:
+                now, still = (torch.from_numpy(motion["turn"][i:i + 1]).to(device) for i in (index, rest))
+                turn = (now @ still.permute(0, 2, 1)) @ turn
+            moved = torch.from_numpy(motion["face"][index:index + 1] - motion["face"][rest:rest + 1]).to(device)
+            x_s = prepared.kp_source.to(device)
+            x_d = info["scale"].to(device) * (info["kp"].to(device) @ turn + info["exp"].to(device) + strength * moved) + info["t"].to(device)
+            if prepared.lips >= 0.03:  # a photo with the mouth open: closed first, or the actor's words open it twice
+                x_d = x_d + wrapper.retarget_lip(x_s, wrapper.calc_combined_lip_ratio([0.0], prepared.lmk))
+            x_d = wrapper.stitching(x_s, x_d)
+            face = wrapper.parse_output(wrapper.warp_decode(prepared.feature, x_s, x_d)["out"])[0]
+        return paste_back(face, prepared.crop_m_c2o, prepared.picture, prepared.mask)
+
     def edit(self, prepared: Prepared, values: dict[str, float]) -> np.ndarray:
         """The whole picture with that face posed by the sliders (as LivePortrait's execute_image_retargeting does)."""
         import torch
@@ -146,6 +179,39 @@ class FaceEditor:
             out = wrapper.warp_decode(prepared.feature, x_s, x_d)
             face = wrapper.parse_output(out["out"])[0]
         return paste_back(face, prepared.crop_m_c2o, prepared.picture, prepared.mask)
+
+
+# v320 (the user: «it is hard to know how that face will look on the real photo»): the person's photo makes the figure's face
+PRESETS = {"smile": {"smile": 0.55}, "grin": {"smile": 0.9, "grin": 6}, "laugh": {"smile": 1.0, "grin": 5, "open": 35}, "surprise": {"eyebrow": 18, "eyes": 0.45, "open": 45},
+           "pucker": {"pout": 0.06, "purse": 10}, "frown": {"eyebrow": -18}, "sad": {"smile": -0.3, "eyebrow": -8}, "angry": {"eyebrow": -24, "smile": -0.2},
+           "squint": {"eyes": 0.16}, "raise": {"eyebrow": 22}, "closed": {"eyes": 0}, "scrunch": {"eyebrow": -12, "eyes": 0.2}}  # as app.js's FACE_PRESETS
+
+
+def values_of(shape: dict[str, float], eyes: float, lips: float) -> dict[str, float]:
+    """GNM's expressions (OpenXR names, 0..1) as the sliders' values, for a face whose own open ratios are `eyes` and `lips`. The two
+    sides are one here; the head is not moved."""
+    get = lambda name: float(shape.get(name) or 0.0)
+    both = lambda name: (get(f"{name}_l") + get(f"{name}_r")) / 2
+    four = lambda name: sum(get(f"{name}_{part}") for part in ("lb", "lt", "rb", "rt")) / 4
+    values: dict[str, float] = {}
+    closed, wide = both("eyes_closed"), both("upper_lid_raiser")
+    open_eyes = eyes * (1 - min(1.0, closed)) * (1 - 0.35 * both("lid_tightener")) + 0.12 * wide
+    if abs(open_eyes - eyes) > 0.01:
+        values["eyes"] = open_eyes
+    jaw = max(0.0, get("jaw_drop") - 0.6 * get("lips_toward"))
+    if jaw > 0.02:
+        values["lips"] = lips + 0.55 * jaw
+    elif both("lip_pressor") > 0.3:
+        values["lips"] = 0.0
+    values["smile"] = 1.1 * both("lip_corner_puller") - 0.3 * both("lip_corner_depressor")
+    values["grin"] = 8 * max(both("upper_lip_raiser"), 0.6 * max(0.0, both("lip_corner_puller") - 0.5))
+    values["eyebrow"] = 26 * max(both("inner_brow_raiser"), both("outer_brow_raiser")) - 26 * both("brow_lowerer")
+    pucker = max(both("lip_pucker"), four("lip_funneler"))
+    values["pout"], values["purse"] = 0.07 * pucker, 10 * both("lip_pucker")
+    # a keypoint moved towards +x goes to the picture's right: the person's left
+    values["gaze_x"] = 28 * (both("eyes_look_left") - both("eyes_look_right"))
+    values["gaze_y"] = 35 * (both("eyes_look_up") - both("eyes_look_down"))
+    return {name: round(min(SLIDERS[name][1], max(SLIDERS[name][0], value)), 4) for name, value in values.items() if abs(value) > 1e-3 or name in ("eyes", "lips")}
 
 
 def shape_face(delta, value: dict[str, float]):

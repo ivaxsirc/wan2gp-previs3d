@@ -92,7 +92,8 @@ export async function readFace(video, {modelUrl, start = 0, seconds = 5, who = 0
   const canvas = document.createElement('canvas');
   const length = Math.min(seconds, Math.max(0.2, (Number.isFinite(video.duration) ? video.duration : start + seconds) - start));
   const count = Math.max(2, Math.floor(length * FACE_FPS));
-  const readings = [];
+  const readings = [], crops = [], small = document.createElement('canvas');
+  small.width = small.height = 256;
   let last = null, missing = 0;
   video.pause();
   for (let index = 0; index < count; index++) {
@@ -113,11 +114,20 @@ export async function readFace(video, {modelUrl, start = 0, seconds = 5, who = 0
       missing = 0;
     } else missing++;
     readings.push(face);
+    if (face) {  // v320: the actor's face alone, for the real photo to act like it (LivePortrait's own framing)
+      const side = face.size * 2.1, pen = small.getContext('2d'), scale = 256 / side;
+      pen.setTransform(1, 0, 0, 1, 0, 0);
+      pen.fillStyle = '#777';
+      pen.fillRect(0, 0, 256, 256);
+      if (mirror) pen.setTransform(-1, 0, 0, 1, 256, 0);
+      pen.drawImage(video, -(face.x - side / 2) * scale, -(face.y - side * 0.58) * scale, video.videoWidth * scale, video.videoHeight * scale);
+      crops.push(small.toDataURL('image/jpeg', 0.9).split(',')[1]);
+    } else crops.push(null);
     onProgress(index + 1, count);
     if (!last && index >= 2 * FACE_FPS) break;  // two seconds without anyone
     if (index % 4 === 0) await new Promise((resolve) => setTimeout(resolve));
   }
-  return faceClip(readings, {mirror, calm, looked: count});
+  return {...faceClip(readings, {mirror, calm, looked: count}), crops};
 }
 
 const swapped = (name) => (/Left$/.test(name) ? name.replace(/Left$/, 'Right') : /Right$/.test(name) ? name.replace(/Right$/, 'Left') : name);

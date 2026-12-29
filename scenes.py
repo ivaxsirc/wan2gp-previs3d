@@ -120,6 +120,8 @@ def normalize_object(raw: Any, taken: set[str]) -> dict[str, Any] | None:
         item["expression"] = _text(raw.get("expression"), 160)
         item["eyes"] = "camera" if raw.get("eyes") == "camera" else ""
         item["pose_photo"] = _text(raw.get("pose_photo"), 300)  # v224: the photo its pose was taken from
+        if raw.get("photo_before"):  # v320: the photo before one of its faces was chosen
+            item["photo_before"] = _text(raw.get("photo_before"), 300)
         item["photo"] = _text(raw.get("photo"), 300)  # v214: a real photo of the person (a file in the scene), for the realistic picture
         item["model"] = _text(raw.get("model"), 300)  # v216: the character's mesh, made from its photos (character.js puts it on the skeleton)
         item["animation"] = _text(raw.get("animation"), 300)  # v227: its motion from a video (ActionMesh V2): an animated GLB
@@ -130,6 +132,9 @@ def normalize_object(raw: Any, taken: set[str]) -> dict[str, Any] | None:
         if item["moves"]:
             length = item["moves_length"] = _number(raw.get("moves_length"), 0.0, 0.0, 600.0)
             item["moves_name"] = _text(raw.get("moves_name"), 80)
+            seen = _text(raw.get("moves_video"), 300)  # v321: the video it came from, to look at
+            if seen.startswith("motions/") and ".." not in seen:
+                item["moves_video"] = seen
             item["moves_from"] = _number(raw.get("moves_from"), 0.0, 0.0, length)
             item["moves_to"] = _number(raw.get("moves_to"), length, 0.0, length)
             item["moves_at"] = _number(raw.get("moves_at"), 0.0, 0.0, length)  # the moment the figure shows in the set
@@ -146,6 +151,9 @@ def normalize_object(raw: Any, taken: set[str]) -> dict[str, Any] | None:
             item["face_moves_at"] = _number(raw.get("face_moves_at"), 0.0, 0.0, length)
             item["face_moves_strength"] = _number(raw.get("face_moves_strength"), 1.0, 0.0, 2.0)
             item["face_moves_head"] = raw.get("face_moves_head") is not False
+            acting = _text(raw.get("face_acting"), 300)  # v320: the photo doing it, as a video
+            if acting.startswith("motions/") and acting.endswith(".mp4") and ".." not in acting:
+                item["face_acting"] = acting
             item["face_moves_body"] = bool(raw.get("face_moves_body"))  # read from the same video as the body: they go together
         shape = raw.get("face_shape")
         if isinstance(shape, dict):

@@ -11,7 +11,7 @@ import {ASPECTS as LOOK_ASPECTS, rolePhrases, roleLines, sharedAspects, textureL
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '317';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '321';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -897,7 +897,25 @@ function slider(value, min, max, step, onchange, unit = '') {
   return h('div', {class: 'slider', title: unit}, range, number);
 }
 
+// v319 (the user: «when you let the slider go the menu jumps up and you have to come down again»): every change draws the menu again, so it
+// goes back to where it was, with the same slider in hand (the arrow keys go on moving it)
+let inspectorShown = '';
 function renderInspector() {
+  const panel = $('#inspector');
+  const top = panel.scrollTop, inputs = () => [...panel.querySelectorAll('input, select, textarea')];
+  const held = document.activeElement?.type === 'range' && panel.contains(document.activeElement) ? inputs().indexOf(document.activeElement) : -1;
+  drawInspector();
+  renderActing();
+  const item = state.scene && findSelection();
+  const shown = !item ? 'scene' : item.type === 'figure' ? `figure/${state.figureTab}` : item.id;
+  const back = shown === inspectorShown ? top : 0;
+  inspectorShown = shown;
+  if (held >= 0 && back === top) { const again = inputs()[held]; if (again?.type === 'range') again.focus({preventScroll: true}); }
+  panel.scrollTop = back;
+  if (back) requestAnimationFrame(() => { if (inspectorShown === shown && panel.scrollTop < back) panel.scrollTop = back; });  // its pictures take a moment to have a size
+}
+
+function drawInspector() {
   const panel = $('#inspector');
   panel.replaceChildren();
   panel.classList.add('inspector');
@@ -907,8 +925,9 @@ function renderInspector() {
   if (state.selection.kind === 'camera') return renderCameraInspector(panel, item);
   panel.append(h('h3', {}, item.name), h('div', {class: 'sub'}, item.type === 'figure' ? t('Figure') : KIND_LABELS[item.type]));
   panel.append(fieldRow(t('Name'), textInput(item.name, (value) => changeObject(item, {name: value || item.name}))));
+  const place = item.type === 'figure' ? h('div') : panel;  // v319: a figure has it in its «Pose and place» tab
   // Its floor (moving it to another floor keeps its height above that floor) and its room.
-  panel.append(fieldRow(t('Storey'), h('select', {onchange: (event) => {
+  place.append(fieldRow(t('Storey'), h('select', {onchange: (event) => {
     const level = Number(event.target.value);
     const lift = item.position[1] - levelElevation(item.level || 0);
     changeObject(item, {level, position: [item.position[0], round(levelElevation(level) + lift, 3), item.position[2]]});
@@ -917,9 +936,9 @@ function renderInspector() {
   const roomList = h('datalist', {id: 'room-names'}, sceneRooms().map((room) => h('option', {value: room})));
   const roomInput = h('input', {type: 'text', value: item.room || '', list: 'room-names', placeholder: t('Bedroom, kitchen, garage…')});
   roomInput.addEventListener('change', () => { changeObject(item, {room: roomInput.value.trim()}); if (roomInput.value.trim()) state.activeRoom = roomInput.value.trim(); renderPanels(); });
-  panel.append(fieldRow(t('Room'), h('div', {}, roomInput, roomList)));
-  panel.append(fieldRow(t('Position'), vectorInput(item.position, (value, final) => changeObject(item, {position: value}, final), {step: 0.05}), t('Bottom centre, in metres')));
-  panel.append(fieldRow(t('Rotation'), vectorInput(item.rotation, (value, final) => changeObject(item, {rotation: value}, final), {step: 5}), t('Degrees')));
+  place.append(fieldRow(t('Room'), h('div', {}, roomInput, roomList)));
+  place.append(fieldRow(t('Position'), vectorInput(item.position, (value, final) => changeObject(item, {position: value}, final), {step: 0.05}), t('Bottom centre, in metres')));
+  place.append(fieldRow(t('Rotation'), vectorInput(item.rotation, (value, final) => changeObject(item, {rotation: value}, final), {step: 5}), t('Degrees')));
   // v98: upright again (no tilt; a turn close to a quarter snaps to it), or back where it stood before it was first moved by hand
   if (item.type !== 'figure') {
     const upright = () => {
@@ -933,7 +952,7 @@ function renderInspector() {
       h('button', {class: 'plain small', type: 'button', title: t('No tilt: it stands straight, turned as it was (a turn close to a quarter becomes exact)'), onclick: upright}, t('Straighten')),
       item.home ? h('button', {class: 'plain small', type: 'button', title: t('Where it stood and how it was turned before you first moved it by hand'), onclick: back}, t('Back where it was')) : null));
   }
-  if (item.type === 'figure') renderFigureFields(panel, item);
+  if (item.type === 'figure') renderFigureFields(panel, item, place);
   else {
     if (['box', 'asset'].includes(item.type) && !item.src) {
       // The clay furniture the block is drawn as, inside its size: guessed from the name unless chosen here.
@@ -1073,11 +1092,52 @@ function motionClip(path) {
   return motionClips.get(key);
 }
 
+// v318 (the user: «the face does not move, it only takes the face of the video»): the movement seen in the set itself, without a moving shot.
+// Only what is drawn changes: the scene and its undo stay as they were
+let playing = null;
+function playButton(item) {
+  const label = () => (playing?.id === item.id ? t('■ Stop') : t('▶ See it move'));
+  const button = h('button', {class: 'primary small', type: 'button', onclick: async () => {
+    if (playing?.id === item.id) { playing.stop = true; return; }
+    if (playing) playing.stop = true;
+    const run = playing = {id: item.id, stop: false}, scene = state.scene.id;
+    button.textContent = label();
+    try {
+      const clips = new Map();
+      for (const path of [item.moves, item.face_moves].filter(Boolean)) clips.set(path, await motionClip(path));
+      const together = item.face_moves && item.face_moves_body && item.moves;
+      const body = item.moves ? ((item.moves_to || item.moves_length || 0) - (item.moves_from || 0)) / (item.moves_speed || 1) : 0;
+      const face = item.face_moves && !together ? (item.face_moves_length || 0) - (item.face_moves_from || 0) : 0;
+      const count = Math.max(3, Math.round(Math.max(body, face, 0.2) * FPS) + 1);
+      const camera = {position: [0, 1, 5], target: [0, 1, 0], lens: 35}, key = {objects: [clone(item)], camera};
+      const path = shotPath([key, key], count, {clips}), began = performance.now();
+      for (;;) {
+        const frame = Math.floor((performance.now() - began) / 1000 * FPS);
+        if (run.stop || frame >= count || state.scene?.id !== scene || findObject(item.id) !== item || !button.isConnected || $('#dialog').open) break;
+        stage.updateObject(path.at(frame).objects[0]);
+        await stage.objects.get(item.id)?.ready;
+        stage.requestRender();
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    } catch (error) { fail(error); } finally {
+      if (playing === run) playing = null;
+      const now = state.scene?.id === scene && findObject(item.id);
+      if (now) stage.updateObject(now, true);
+      button.textContent = label();
+    }
+  }}, label());
+  return button;
+}
+
 function renderMovesFields(panel, item) {
   panel.append(fieldRow(t('Move like in a video'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     h('button', {class: 'plain small', type: 'button', onclick: () => movesDialog(item)}, item.moves ? t('Another video…') : t('Choose a video…')),
+    h('button', {class: 'plain small', type: 'button', onclick: () => describeMoveDialog(item)}, t('Say it in words…')),
+    item.moves_video && item.moves ? h('button', {class: 'plain small', type: 'button', title: t('The video this movement was read from'), onclick: () => openDialog(h('h3', {}, item.moves_name || t('Motion')),
+      h('video', {src: api.fileUrl(state.scene.id, item.moves_video), controls: true, autoplay: true, loop: true, muted: true, style: 'width:100%;max-height:60vh;background:#000'}), h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: closeDialog}, t('Close'))))}, t('Its video')) : null,
+    item.moves ? playButton(item) : null,
     item.moves ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {moves: ''}); renderInspector(); }}, t('Take it away')) : null),
-    item.moves ? t('It moves so in «Moving shot»') : t('The figure copies what the person of a video does, with its own body')));
+    item.moves ? t('In the set it stands still at one moment: see it move here, or film it with «Moving shot»') : t('The figure copies what the person of a video does, with its own body')));
   if (!item.moves) return;
   const length = item.moves_length || 0;
   const show = async (moment, final) => {
@@ -1109,18 +1169,100 @@ async function faceOfVideo(video, item, {start, seconds, who, calm, mirror, name
   const kept = await api.keepFaceMoves(scene, clip);
   const now = findObject(item.id);
   if (!now) return false;
-  changeObject(now, {...kept, face_moves_name: name.replace(/\.[^.]+$/, '').slice(0, 60), face_moves_from: 0, face_moves_at: 0, face_moves_strength: 1, face_moves_head: true, face_moves_body: body,
+  changeObject(now, {...kept, face_moves_name: name.replace(/\.[^.]+$/, '').slice(0, 60), face_moves_from: 0, face_moves_at: 0, face_acting: '', face_moves_strength: 1, face_moves_head: true, face_moves_body: body,
     face_shape: faceMoment(clip, 0).shape, human: true, gnm: true, plain: false, ...(now.human ? {} : dressedFor(now))});
   await save();
   if (clip.found < clip.looked * 0.7) toast(t('In some moments the face was not seen: there it goes from one expression to the next.'), 'error');
   return true;
 }
 
+// v320 (the user: «no way for the face to be realistic like the photo you want?»): the person's real photo making the face the figure makes,
+// beside the set. LivePortrait moves the photo itself: its skin and features stay
+const acting = {on: false, node: null, shown: '', asked: 0, timer: null, url: ''};
+try { acting.on = localStorage.getItem('previs3d:acting') === '1'; } catch { /* off */ }
+function setActing(on) {
+  acting.on = on;
+  try { localStorage.setItem('previs3d:acting', on ? '1' : '0'); } catch { /* not kept */ }
+  renderInspector();
+}
+function hideActing() {
+  acting.asked++;
+  clearTimeout(acting.timer);
+  acting.node?.remove();
+  Object.assign(acting, {node: null, shown: ''});
+}
+function renderActing() {
+  const item = state.scene && findSelection();
+  if (!acting.on || item?.type !== 'figure' || !item.photo || !state.status?.liveportrait) { hideActing(); return; }
+  if (!acting.node) {
+    acting.picture = h('img', {alt: t('The photo with the face of the figure')});
+    acting.video = h('video', {loop: true, muted: true, playsinline: true, hidden: true});
+    acting.note = h('p', {class: 'note'});
+    acting.buttons = h('div', {class: 'actions'});
+    acting.node = h('div', {class: 'acting-panel'}, h('div', {class: 'acting-head'}, h('b', {}, t('The photo acts')), h('button', {type: 'button', class: 'plain small', title: t('Close'), onclick: () => setActing(false)}, '✕')),
+      acting.picture, acting.video, acting.note, acting.buttons);
+    $('#viewport').append(acting.node);
+  }
+  const moment = item.face_moves && item.face_shape && Object.keys(item.face_shape).length ? item.face_moves_at || 0 : null;
+  const films = item.face_moves && item.face_acting;
+  const showVideo = (on) => {
+    acting.video.hidden = !on;
+    acting.picture.hidden = on;
+    if (on) { const src = api.fileUrl(state.scene.id, item.face_acting); if (!acting.video.src.endsWith(src)) acting.video.src = src; acting.video.currentTime = 0; acting.video.play().catch(() => {}); } else acting.video.pause();
+  };
+  const making = state.jobs.some((job) => job.kind === 'acting' && ['queued', 'running'].includes(job.status));
+  acting.buttons.replaceChildren(...[
+    films ? h('button', {type: 'button', class: 'plain small', onclick: () => showVideo(acting.video.hidden)}, t('▶ Video / still')) : null,
+    item.face_moves ? h('button', {type: 'button', class: films ? 'plain small' : 'primary small', disabled: making, title: t('The photo does the whole of your video'), onclick: async () => {
+      try { await save(); state.jobs.push(await api.photoActs(state.scene.id, item.id)); renderJobs(); pollJobs(); renderActing(); } catch (error) { fail(error); }
+    }}, making ? t('Acting…') : films ? t('Make it act again') : t('Make it act the video')) : null,
+    h('button', {type: 'button', class: 'plain small', title: t('The realistic picture and the drawing will take this very face. The photo before it can be put back'), onclick: async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        await save();
+        const kept = await api.keepPhotoFace(state.scene.id, item.id, moment);
+        changeObject(item, {photo: kept.photo, photo_before: item.photo_before || item.photo, expression: item.expression});
+        setActing(false);  // that photo already has the expression: moved again it would have it twice
+        toast(t('This face is now the photo of {name}.', {name: item.name}));
+      } catch (error) { fail(error); renderActing(); }
+    }}, t('Use this face for the picture'))].filter(Boolean));
+  const shown = JSON.stringify([state.scene.id, item.id, item.photo, moment === null ? item.expression || '' : [item.face_moves, moment, item.face_moves_strength, item.face_moves_head]]);
+  if (shown === acting.shown) return;
+  acting.shown = shown;
+  showVideo(false);
+  clearTimeout(acting.timer);
+  const number = ++acting.asked, scene = state.scene.id;
+  acting.note.textContent = t('Posing the photo…');
+  acting.timer = setTimeout(async () => {
+    try {
+      await save();  // the server looks at the figure as it is kept
+      const blob = await api.photoFace(scene, item.id, moment);
+      if (number !== acting.asked || !acting.node) return;
+      if (acting.url) URL.revokeObjectURL(acting.url);
+      acting.picture.src = acting.url = URL.createObjectURL(blob);
+      acting.note.textContent = moment === null && item.expression && !EXPRESSIONS[item.expression] ? t('An expression in your own words cannot be shown here: choose one of the buttons.') : t('From the angle of the photo. The final picture can still change a little.');
+    } catch (error) { if (number === acting.asked && acting.node) { acting.note.textContent = t(error.message); acting.shown = ''; } }
+  }, 250);
+}
+
+function renderActingFields(panel, item) {
+  const ready = state.status?.liveportrait, loading = state.jobs.some((job) => job.label === 'LivePortrait' && ['queued', 'running'].includes(job.status));
+  panel.append(fieldRow(t('With the real photo'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    !ready ? h('button', {class: 'plain small', type: 'button', disabled: loading, onclick: async () => {
+      try { state.jobs.push(await api.installLiveportrait(state.scene.id)); renderJobs(); pollJobs(); renderInspector(); } catch (error) { fail(error); }
+    }}, loading ? t('Downloading {name}…', {name: 'LivePortrait'}) : t('Download LivePortrait')) : null,
+    ready && item.photo ? h('button', {class: acting.on ? 'primary small' : 'plain small', type: 'button', onclick: () => setActing(!acting.on)}, acting.on ? t('Hide it') : t('See it on the photo')) : null,
+    ready && !item.photo ? h('span', {class: 'note'}, t('Give it a real photo first, in «Who it is»')) : null,
+    item.photo_before ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {photo: item.photo_before, photo_before: ''}); renderInspector(); }}, t('Put the first photo back')) : null),
+    !ready ? t('To see the real photo of the person make this face (downloaded once)') : item.photo ? t('The real photo of the person makes this face, beside the set') : t('Give it a real photo first, in «Who it is»')));
+}
+
 function renderFaceMovesFields(panel, item) {
   panel.append(fieldRow(t('The face of a video'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     h('button', {class: 'plain small', type: 'button', disabled: !!item.model, onclick: () => faceMovesDialog(item)}, item.face_moves ? t('Another video…') : t('Choose a video…')),
+    item.face_moves && !item.moves ? playButton(item) : null,
     item.face_moves ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {face_moves: '', face_shape: {}}); renderInspector(); }}, t('Take it away')) : null),
-    item.model ? t('A character made from photos cannot move its face') : item.face_moves ? t('It moves so in «Moving shot»') : t('Expressions, lips, eyes and head of someone who talks or acts to the camera')));
+    item.model ? t('A character made from photos cannot move its face') : item.face_moves ? t('In the set it stands still at one moment: see it move here, or film it with «Moving shot»') : t('Expressions, lips, eyes and head of someone who talks or acts to the camera')));
   if (!item.face_moves) return;
   const length = item.face_moves_length || 0, together = item.face_moves_body && item.moves;
   const show = async (moment, final) => {
@@ -1169,10 +1311,41 @@ function faceMovesDialog(item) {
         if (await faceOfVideo(video, item, {start, seconds, who: +who.value, calm, mirror: mirror.checked, name: file.files[0].name, status, dialog: button.closest('dialog'), body: false})) {
           closeDialog();
           renderInspector();
-          toast(t('The face is ready. Capture a close frame and open «Moving shot» to see it.'));
+          toast(t('The face is ready: press «See it move». To film it, capture a close frame and open «Moving shot».'));
         }
       } catch (error) { fail(error); status.textContent = ''; button.disabled = false; }
     }}, t('Read the face'))));
+}
+
+// v321: the movement said in words: H3 makes a plain video of it, and the figure copies it
+function describeMoveDialog(item) {
+  const text = h('textarea', {class: 'field', style: 'min-height:80px', placeholder: t('E.g. walks three steps, stops, looks behind and starts running')});
+  const chips = h('div', {class: 'chips'}, [t('Walks calmly forward'), t('Sits down on the floor and gets up again'), t('Dances salsa on the spot'), t('Greets with one hand, then crosses the arms'), t('Throws two punches and a kick')]
+    .map((idea) => h('button', {type: 'button', onclick: () => { text.value = idea; }}, idea)));
+  let seconds = 5, rate = 8;
+  const cost = h('p', {class: 'note'});
+  const tell = () => { cost.textContent = t('First H3 makes a small video of it; then {count} of its pictures are read.', {count: Math.round(seconds * rate)}); };
+  const often = h('select', {onchange: () => { rate = +often.value; tell(); }}, [[5, t('5 a second: calm movements')], [8, t('8 a second: walking, gestures')], [12, t('12 a second: running, dancing')], [24, t('24 a second: kicks and spins (slow)')]]
+    .map(([value, label]) => h('option', {value, selected: value === rate}, label)));
+  const view = h('select', {}, [['three', t('Three-quarters (reads best)')], ['front', t('From the front')], ['side', t('From the side')]].map(([value, label]) => h('option', {value}, label)));
+  const quick = h('input', {type: 'checkbox'});
+  tell();
+  openDialog(h('h3', {}, t('Say how {name} moves', {name: item.name})), text, chips,
+    fieldRow(t('Lasts'), slider(5, 4.5, 15, 0.5, (value) => { seconds = value; tell(); }, t('seconds'))), fieldRow(t('Read'), often), fieldRow(t('Seen'), view),
+    h('label', {class: 'check', title: t('The video is made at half speed, so that arms and legs come out whole, and the figure does it at normal speed: it lasts half as long')}, quick, t('Quick action: make it in slow motion')), cost,
+    h('div', {class: 'buttons'}, h('button', {class: 'plain', type: 'button', onclick: closeDialog}, t('Cancel')), h('button', {class: 'primary', type: 'button', onclick: async (event) => {
+      if (text.value.trim().length < 3) { toast(t('Say what the person does.'), 'error'); return; }
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await save();
+        state.jobs.push(await api.describedMove(state.scene.id, item.id, {text: text.value.trim(), seconds, rate, view: view.value, quick: quick.checked}));
+        closeDialog();
+        renderJobs();
+        pollJobs();
+        toast(t('Making the movement: it is done in the background.'));
+      } catch (error) { fail(error); button.disabled = false; }
+    }}, t('Make the movement'))));
 }
 
 function movesDialog(item) {
@@ -1230,60 +1403,69 @@ function movesDialog(item) {
     }}, t('Read the movement'))));
 }
 
-function renderFigureFields(panel, item) {
-  panel.append(fieldRow(t('Body'), h('div', {class: 'chips'}, BODIES.map((body) => h('button', {class: (item.body || 'man') === body ? 'on' : '', onclick: () => {
+// v319: so many options, in five tabs; the one open stays open for the next figure too
+const FIGURE_TABS = () => ({who: t('Who it is'), body: t('Body and clothes'), pose: t('Pose and place'), face: t('Face'), moves: t('Movement')});
+try { state.figureTab = localStorage.getItem('previs3d:figure-tab') || 'who'; } catch { state.figureTab = 'who'; }
+function renderFigureFields(panel, item, place) {
+  if (!FIGURE_TABS()[state.figureTab]) state.figureTab = 'who';
+  const who = h('div'), body = h('div'), pose = h('div'), face = h('div'), moves = h('div');
+  const marks = {face: item.face_moves, moves: item.moves || item.animation};
+  panel.append(h('div', {class: 'figure-tabs', role: 'tablist'}, Object.entries(FIGURE_TABS()).map(([key, label]) => h('button', {type: 'button', role: 'tab', 'aria-selected': String(state.figureTab === key), class: state.figureTab === key ? 'on' : '',
+    onclick: () => { state.figureTab = key; try { localStorage.setItem('previs3d:figure-tab', key); } catch { /* not kept */ } renderInspector(); }}, label, marks[key] ? ' •' : ''))),
+    {who, body, pose, face, moves}[state.figureTab]);
+  body.append(fieldRow(t('Body'), h('div', {class: 'chips'}, BODIES.map((body) => h('button', {class: (item.body || 'man') === body ? 'on' : '', onclick: () => {
     // A new body keeps a height the user chose for it only when it suits; otherwise the body's usual height.
     const usual = Object.values(BODY_HEIGHTS).some((value) => Math.abs(value - item.height) < 0.011) || Math.abs(item.height - 1.75) < 0.011;
     changeObject(item, {body, ...(usual ? {height: BODY_HEIGHTS[body]} : {})});
     renderInspector();
   }}, BODY_LABELS[body])))));
-  panel.append(fieldRow(t('Height'), slider(item.height, 0.8, 2.3, 0.01, (value, final) => changeObject(item, {height: value}, final), t('metres'))));
-  panel.append(fieldRow(t('Pose'), h('select', {onchange: (event) => {
-    const pose = event.target.value;
-    const seat = pose === 'sit' ? seatBeside(item) : null;  // v313: sitting beside a sofa is sitting on it, not in the air next to it
-    const up = pose !== 'sit' && item.pose === 'sit' ? {lift: 0} : {};
-    changeObject(item, {pose, joints: {}, pose_photo: '', ...up, ...(seat || {})});
+  body.append(fieldRow(t('Height'), slider(item.height, 0.8, 2.3, 0.01, (value, final) => changeObject(item, {height: value}, final), t('metres'))));
+  pose.append(fieldRow(t('Pose'), h('select', {onchange: (event) => {
+    const chosen = event.target.value;
+    const seat = chosen === 'sit' ? seatBeside(item) : null;  // v313: sitting beside a sofa is sitting on it, not in the air next to it
+    const up = chosen !== 'sit' && item.pose === 'sit' ? {lift: 0} : {};
+    changeObject(item, {pose: chosen, joints: {}, pose_photo: '', ...up, ...(seat || {})});
     if (seat) renderInspector();
   }},
     POSES.map((pose) => h('option', {value: pose, selected: pose === item.pose}, POSE_LABELS[pose])))));
   // v300: the poses you keep (as Dessindai's pose gallery, but yours), and the portrait studio
-  panel.append(fieldRow(t('My poses'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+  pose.append(fieldRow(t('My poses'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     h('button', {class: 'plain small', type: 'button', onclick: (event) => myPosesMenu(event.currentTarget, item)}, t('Use one…')),
     h('button', {class: 'plain small', type: 'button', onclick: () => savePoseDialog(item)}, t('Keep this pose…'))),
     t('Poses you kept, for any figure of any set')));
-  panel.append(fieldRow(t('Portrait studio'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+  who.append(fieldRow(t('Portrait studio'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     h('button', {class: 'plain small', type: 'button', onclick: () => studioDialog(item)}, t('Open the studio…'))),
     t('Alone on a backdrop: front, ¾, profile and back; clay, wireframe or skeleton; pictures to save')));
-  panel.append(fieldRow(t('Off the floor'), slider(item.lift || 0, 0, 2, 0.01, (value, final) => changeObject(item, {lift: value}, final), t('metres, for jumps'))));
+  pose.append(fieldRow(t('Off the floor'), slider(item.lift || 0, 0, 2, 0.01, (value, final) => changeObject(item, {lift: value}, final), t('metres, for jumps'))));
   const cast = (state.sr.production?.cast || []).filter((member) => !member.place);  // v311: a place plays nobody
   if (cast.length) {
-    panel.append(fieldRow(t('Played by'), h('select', {onchange: (event) => {
+    who.append(fieldRow(t('Played by'), h('select', {onchange: (event) => {
       const member = cast.find((entry) => entry.id === event.target.value);
       if (member) playAs(item, member); else changeObject(item, {cast: ''});
     }}, h('option', {value: ''}, t('Nobody from the cast')), cast.map((member) => h('option', {value: member.id, selected: member.id === item.cast}, member.name))), t('The figure becomes that person: name, photo and look')));
   }
-  panel.append(fieldRow(t('Looks'), textInput(item.description, (value) => changeObject(item, {description: value}), {multiline: true, placeholder: t('What the realistic picture should show: age, clothes, hair')})));
+  who.append(fieldRow(t('Looks'), textInput(item.description, (value) => changeObject(item, {description: value}), {multiline: true, placeholder: t('What the realistic picture should show: age, clothes, hair')})));
   // v214: a real photo of the person, given to the realistic picture as her
   const photoInput = h('input', {type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
     const file = photoInput.files?.[0];
     if (!file) return;
-    try { changeObject(item, {photo: (await api.uploadPlate(state.scene.id, file)).src}); renderInspector(); } catch (error) { fail(error); }
+    try { changeObject(item, {photo: (await api.uploadPlate(state.scene.id, file)).src, photo_before: ''}); renderInspector(); } catch (error) { fail(error); }
   }});
-  panel.append(fieldRow(t('Real photo'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+  who.append(fieldRow(t('Real photo'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     item.photo ? h('img', {src: api.fileUrl(state.scene.id, item.photo), alt: '', style: 'max-height:72px;border-radius:4px'}) : null, photoInput,
     h('button', {class: 'plain small', type: 'button', onclick: () => photoInput.click()}, item.photo ? t('Another…') : t('Choose…')),
-    item.photo ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {photo: ''}); renderInspector(); }}, t('Remove')) : null),
+    item.photo ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {photo: '', photo_before: ''}); renderInspector(); }}, t('Remove')) : null),
     t('Given to the realistic picture as this person')));
   // v299 (the user: «the face the right one, and the clothes the ones you want or the reference image's»): what the person wears, in words
   // or from a photo of the clothes, instead of the clothes of her own photo
-  panel.append(fieldRow(t('Clothes'), textInput(item.clothes || '', (value) => changeObject(item, {clothes: value, ...swimOutfit(item, value)}),
+  who.append(fieldRow(t('Clothes'), textInput(item.clothes || '', (value) => changeObject(item, {clothes: value, ...swimOutfit(item, value)}),
     {placeholder: t('E.g. a red bikini; a black suit and tie')}), item.photo ? t('Worn instead of the clothes of her photo; the face stays hers') : t('What she wears in the realistic picture')));
   const clothesInput = h('input', {type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
     const file = clothesInput.files?.[0];
     if (!file) return;
     try { changeObject(item, {clothes_photo: (await api.uploadPlate(state.scene.id, file)).src}); renderInspector(); } catch (error) { fail(error); }
   }});
-  panel.append(fieldRow(t('Photo of the clothes'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+  who.append(fieldRow(t('Photo of the clothes'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     item.clothes_photo ? h('img', {src: api.fileUrl(state.scene.id, item.clothes_photo), alt: '', style: 'max-height:72px;border-radius:4px'}) : null, clothesInput,
     h('button', {class: 'plain small', type: 'button', onclick: () => clothesInput.click()}, item.clothes_photo ? t('Another…') : t('Choose…')),
     item.clothes_photo ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {clothes_photo: ''}); renderInspector(); }}, t('Remove')) : null),
@@ -1291,11 +1473,11 @@ function renderFigureFields(panel, item) {
   // v301 (the user, after PortraitOrbit): the face's expression (for the realistic picture: the 3D face does not move), where the eyes
   // look, and the head turned, nodded and tilted with sliders (the head joint: seen in the set and the studio)
   const expressionText = textInput(EXPRESSIONS[item.expression] ? '' : item.expression || '', (value) => changeObject(item, {expression: value}), {placeholder: t('Or in your words: a shy smile')});
-  panel.append(fieldRow(t('Expression'), h('div', {},
+  face.append(fieldRow(t('Expression'), h('div', {},
     h('div', {class: 'chips expressions'}, ...Object.keys(EXPRESSIONS).map((key) => h('button', {type: 'button', class: item.expression === key || (!item.expression && key === 'rest') ? 'on' : '',
       onclick: () => { changeObject(item, {expression: key === 'rest' ? '' : key, face_shape: {}}); renderInspector(); }}, EXPRESSION_LABELS()[key]))),
     expressionText), item.gnm ? t('In 3D (the GNM face) and in the realistic picture') : t('In the realistic picture (the 3D face does not change: tick «Face that moves»)')));
-  panel.append(fieldRow(t('Eyes'), h('select', {onchange: (event) => changeObject(item, {eyes: event.target.value})},
+  face.append(fieldRow(t('Eyes'), h('select', {onchange: (event) => changeObject(item, {eyes: event.target.value})},
     h('option', {value: '', selected: item.eyes !== 'camera'}, t('Where the head looks')), h('option', {value: 'camera', selected: item.eyes === 'camera'}, t('At the camera')))));
   const head = poseRotations(item.pose, item.joints || {}).head;
   const turnHead = (axis) => (value, final) => {
@@ -1303,11 +1485,11 @@ function renderFigureFields(panel, item) {
     now[axis] = value;
     changeObject(item, {joints: {...(item.joints || {}), head: now}}, final);
   };
-  panel.append(fieldRow(t('Head turn'), slider(head[1], -70, 70, 1, turnHead(1), '°')));
-  panel.append(fieldRow(t('Head nod'), slider(head[0], -45, 45, 1, turnHead(0), t('° (down +)'))));
-  panel.append(fieldRow(t('Head tilt'), slider(head[2], -40, 40, 1, turnHead(2), '°')));
+  face.append(fieldRow(t('Head turn'), slider(head[1], -70, 70, 1, turnHead(1), '°')));
+  face.append(fieldRow(t('Head nod'), slider(head[0], -45, 45, 1, turnHead(0), t('° (down +)'))));
+  face.append(fieldRow(t('Head tilt'), slider(head[2], -40, 40, 1, turnHead(2), '°')));
   // v222: a real human body (MakeHuman's, CC0) instead of the mannequin, with its build
-  panel.append(fieldRow(t('Realistic body'), h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: !!item.human,
+  body.append(fieldRow(t('Realistic body'), h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: !!item.human,
     onchange: (event) => {
       // v235: dressed simply from the start (a bare body pushed the realistic picture towards a bare person)
       const dressed = item.outfit && Object.keys(item.outfit).length ? {} : {outfit: {top: 'tshirt', bottom: 'trousers', shoes: true, hair: item.body === 'woman' || item.girl ? 'long' : 'short'}};
@@ -1315,22 +1497,22 @@ function renderFigureFields(panel, item) {
     t('It takes every pose and joint, like the mannequin')));
   if (item.human) {
     // v304 (the user: «in close shots the facial expressions matter a lot»): GNM's body (Google, Apache 2.0): its face takes the expression
-    panel.append(fieldRow(t('Face that moves'), h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: !!item.gnm,
+    body.append(fieldRow(t('Face that moves'), h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: !!item.gnm,
       onchange: (event) => { changeObject(item, {gnm: event.target.checked}); renderInspector(); }}), t('GNM body: the face takes the expression')),
       t('Google’s body model, with eyes, teeth and tongue: the Expression buttons move its face in 3D')));
     // v242: painted from a photo of the person (its pose read by SAM 3D Body, the photo projected on the body; the back drawn by Qwen)
-    panel.append(fieldRow(t('Painted from a photo'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+    body.append(fieldRow(t('Painted from a photo'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
       h('button', {class: 'plain small', type: 'button', onclick: () => paintDialog(item)}, item.skin?.photo ? t('Another photo…') : t('From a photo…')),
       item.skin?.photo ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {skin: null}); renderInspector(); }}, t('Unpaint')) : null),
       item.skin?.photo ? t('It keeps its skeleton: every pose and joint moves it, the colours with it') : t('The body takes the person\u2019s look: face, clothes, shoes')));
     // v232: a person, or (v233) a white sculpture: the same body and face, white, without hair
-    panel.append(fieldRow(t('Looks like'), h('div', {class: 'chips'},
+    body.append(fieldRow(t('Looks like'), h('div', {class: 'chips'},
       h('button', {type: 'button', class: !item.plain ? 'on' : '', onclick: () => { changeObject(item, {plain: false}); renderInspector(); }}, t('A person')),
       h('button', {type: 'button', class: item.plain ? 'on' : '', onclick: () => { changeObject(item, {plain: true}); renderInspector(); }}, t('A white sculpture'))),
       t('A white sculpture keeps the body, the face and the pose, without colours or hair: the realistic picture draws the person from the «Look» and the photo')));
     // v228: its age (the body's proportions change with it: a child's head is larger, its legs shorter), and a child's sex
     const defaultAge = item.body === 'child' ? 8 : 30;
-    panel.append(fieldRow(t('Age'), h('div', {class: 'row', style: 'align-items:center;gap:8px'},
+    body.append(fieldRow(t('Age'), h('div', {class: 'row', style: 'align-items:center;gap:8px'},
       h('input', {type: 'number', min: 1, max: 90, step: 1, value: item.age || defaultAge, style: 'width:70px',
         onchange: (event) => {
           const age = Math.max(1, Math.min(90, Math.round(+event.target.value || defaultAge)));
@@ -1340,13 +1522,13 @@ function renderFigureFields(panel, item) {
         }}), h('span', {class: 'muted'}, t('years'))),
       t('Its height follows the age; change it after if you like')));
     if (item.body === 'child') {
-      panel.append(fieldRow(t('Child'), h('div', {class: 'chips'},
+      body.append(fieldRow(t('Child'), h('div', {class: 'chips'},
         h('button', {type: 'button', class: !item.girl ? 'on' : '', onclick: () => { changeObject(item, {girl: false}); renderInspector(); }}, t('Boy')),
         h('button', {type: 'button', class: item.girl ? 'on' : '', onclick: () => { changeObject(item, {girl: true}); renderInspector(); }}, t('Girl')))));
     }
     for (const [key, label] of [['weight', t('Weight')], ['muscle', t('Muscle')]]) {
       const value = item.physique?.[key] ?? 0;
-      panel.append(fieldRow(label, h('input', {type: 'range', min: -1, max: 1, step: 0.05, value,
+      body.append(fieldRow(label, h('input', {type: 'range', min: -1, max: 1, step: 0.05, value,
         onchange: (event) => changeObject(item, {physique: {...(item.physique || {}), [key]: +event.target.value}})})));
     }    // v223: its clothes, shoes and hair, each with its colour
     const outfit = item.outfit || {};
@@ -1356,33 +1538,34 @@ function renderFigureFields(panel, item) {
     for (const key of ['top', 'bottom', 'hair']) {
       const select = h('select', {onchange: () => setOutfit({[key]: select.value})}, OUTFIT[key].map((value) => h('option', {value}, OUTFIT_LABELS()[key][value])));
       select.value = outfit[key] || 'none';
-      panel.append(fieldRow(OUTFIT_LABELS()[key].title, h('div', {class: 'row'}, select, colour(key))));
+      body.append(fieldRow(OUTFIT_LABELS()[key].title, h('div', {class: 'row'}, select, colour(key))));
     }
-    panel.append(fieldRow(t('Shoes'), h('div', {class: 'row'}, h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: !!outfit.shoes,
+    body.append(fieldRow(t('Shoes'), h('div', {class: 'row'}, h('label', {class: 'check'}, h('input', {type: 'checkbox', checked: !!outfit.shoes,
       onchange: (event) => setOutfit({shoes: event.target.checked})}), t('With shoes')), colour('shoes'))));
-    panel.append(h('p', {class: 'note'}, t('Shapes only, for the camera and the realistic picture: the «Look» and the photo say the rest.')));
+    body.append(h('p', {class: 'note'}, t('Shapes only, for the camera and the realistic picture: the «Look» and the photo say the rest.')));
   }
   // v216: a character made from photos on this figure
-  renderMovesFields(panel, item);  // v314
-  renderFaceMovesFields(panel, item);  // v315
+  renderMovesFields(moves, item);  // v314
+  renderActingFields(face, item);  // v320
+  renderFaceMovesFields(face, item);  // v315
   // v227: its motion from a video (ActionMesh V2), and the moment of it shown
-  panel.append(fieldRow(t('A moving 3D model'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+  moves.append(fieldRow(t('A moving 3D model'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     h('button', {class: 'plain small', type: 'button', onclick: () => motionDialog(item)}, item.animation ? t('Another video…') : t('From a video…')),
     item.animation ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {animation: '', animation_length: 0, moment: 0}); renderInspector(); }}, t('Back to the mannequin')) : null),
     item.animation ? t('It shows one moment of the motion: choose it below. Its pose and joints do not move it.') : t('ActionMesh V2 makes it from the video\u2019s first frame and gives it the motion')));
   if (item.animation) {
     const length = Number(item.animation_length) || 0;
     const value = h('span', {class: 'muted'}, `${(+item.moment || 0).toFixed(2)} s`);
-    panel.append(fieldRow(t('Moment'), h('div', {class: 'row', style: 'align-items:center;gap:8px'},
+    moves.append(fieldRow(t('Moment'), h('div', {class: 'row', style: 'align-items:center;gap:8px'},
       h('input', {type: 'range', min: 0, max: Math.max(length, 0.01), step: 0.02, value: item.moment || 0,
         oninput: (event) => { value.textContent = `${(+event.target.value).toFixed(2)} s`; },
         onchange: (event) => changeObject(item, {moment: +event.target.value})}), value),
       length ? t('Of {seconds} s', {seconds: length.toFixed(2)}) : ''));
   }
-  panel.append(fieldRow(t('Pose from a photo'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+  pose.append(fieldRow(t('Pose from a photo'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     h('button', {class: 'plain small', type: 'button', onclick: () => posePhotoDialog(item)}, t('Like in a photo…'))),
     item.pose_photo ? t('Taken from a photo. Choosing a pose or moving a joint changes it.') : t('SAM 3D Body reads the pose of the person in the photo')));
-  panel.append(fieldRow(t('3D character'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
+  who.append(fieldRow(t('3D character'), h('div', {class: 'actions', style: 'justify-content:flex-start'},
     h('button', {class: 'plain small', type: 'button', onclick: () => characterDialog(item)}, item.model ? t('Make it again…') : t('From photos…')),
     item.model ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {model_turn: item.model_turn ? 0 : 180}); }}, t('Turn the character round')) : null,
     // v237: a character tied to a standing mannequin does not move its arms if its photo had them elsewhere: tie it in its photo's pose
@@ -1392,7 +1575,7 @@ function renderFigureFields(panel, item) {
       }}, t('Tie it in its photo\u2019s pose')) : null,
     item.model ? h('button', {class: 'plain small', type: 'button', onclick: () => { changeObject(item, {model: ''}); renderInspector(); }}, t('Back to the mannequin')) : null),
     item.model ? t('On the mannequin\u2019s skeleton: the pose and the joints move it') : t('One photo, or four: front, right, back, left')));
-  panel.append(h('div', {class: 'actions'}, h('button', {class: 'plain', title: t('Click a chair, sofa or bed: the person sits or lies on it; the floor: she stands there'), onclick: () => {
+  pose.append(h('div', {class: 'actions'}, h('button', {class: 'plain', title: t('Click a chair, sofa or bed: the person sits or lies on it; the floor: she stands there'), onclick: () => {
     toast(t('Click where the person goes: on a chair, sofa or bed she sits or lies on it; on the floor she stands there (Esc: never mind).'));
     stage.startPlacing(({id, point}) => {
       const target = asSeat(state.scene.objects.find((entry) => entry.id === id));
@@ -1426,7 +1609,7 @@ function renderFigureFields(panel, item) {
       });
     }
   }
-  panel.append(section);
+  pose.append(section, place);
 }
 
 // How the clay shape looks beyond its size: a bed's headboard, a wardrobe's doors... (STYLES in furniture.js).
@@ -1988,6 +2171,7 @@ function setMode(mode) {
 }
 
 function togglePoseMode() {
+  if (!state.poseMode) state.figureTab = 'pose';  // v319: its joints are in that tab
   const item = findSelection();
   if (!item || item.type !== 'figure') return;
   state.poseMode = !state.poseMode;
@@ -9787,6 +9971,17 @@ async function finished(job) {
     return;
   }
   if (job.kind === 'film' && job.status === 'done') { toast(t('The realistic shot is ready: open «Moving shot».')); return; }  // v312
+  if (job.kind === 'acting' && job.status === 'done') {  // v320
+    const local = findObject(job.result?.object);
+    if (local && local.face_moves === job.result.of?.face_moves) {
+      changeObject(local, {face_acting: job.result.acting});
+      if (!acting.on) { acting.on = true; }
+      renderInspector();
+      if (findSelection() === local && acting.node) [...acting.buttons.children].find((button) => button.textContent === t('▶ Video / still'))?.click();
+    }
+    toast(job.result?.own ? t('The photo acts your video.') : t('The photo acts it more or less: this face was read before this version. Read the video again and it will follow you much better.'));
+    return;
+  }
   if (job.kind === 'moves' && job.status === 'done') {  // v314
     const remote = scene.objects.find((entry) => entry.id === job.result?.object), local = remote && findObject(remote.id);
     if (local) {

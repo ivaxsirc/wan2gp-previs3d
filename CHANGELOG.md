@@ -1,5 +1,23 @@
 # Previs 3D: versions / versions
 
+## v321
+- **El moviment, amb paraules.** A la pestanya **Moviment**, **Digues-ho amb paraules…**: escrius què ha de fer la persona («camina tres passes, s'atura i mira enrere»), WanGP en fa un vídeo senzill amb H3 i la figura el copia. No cal gravar res.
+- **Acció ràpida** fa el vídeo a càmera lenta, i la figura el fa a velocitat normal.
+- **El seu vídeo** ensenya el vídeo d'on surt el moviment.
+
+## v320
+- **La foto que actua.** A la pestanya **Cara**, **Mira-ho a la foto** obre un quadre al costat del plató amb la **foto real** de la persona fent la cara que fa la figura: l'expressió que triïs o el moment del teu vídeo.
+- **Que actuï el vídeo:** la foto fa tot el vídeo de la cara, i el veus en bucle.
+- **Fes servir aquesta cara per a la imatge:** aquella cara passa a ser la foto de la persona, per a «Realista» i «Dibuix». Sempre pots tornar a la d'abans.
+- Fa servir LivePortrait, el mateix de «Retoca la cara». Si no el tens, el botó el baixa allà mateix. Per a les cares de vídeo llegides abans d'aquesta versió, torna a llegir el vídeo: així la foto segueix la teva cara de debò.
+
+## v319
+- **El menú ja no puja sol.** En deixar anar un lliscador, o en triar qualsevol opció, es queda on era. Val per a les figures, els objectes, les càmeres i el plató.
+- **Les opcions d'una figura, en cinc pestanyes:** Qui és, Cos i roba, Postura i lloc, Cara i Moviment. Es queden sempre a dalt, i la que tens oberta continua oberta quan tries una altra figura. Un punt (•) avisa que hi ha una cara o un moviment de vídeo.
+
+## v318
+- **Mira com es mou.** Les figures que copien un vídeo (cos o cara) tenen un botó que les fa moure allà mateix, al plató, sense haver de fer cap pla. En acabar, tornen a quedar com estaven.
+
 ## v317
 - **El lector de cares ja no es queda a mitja baixada.** La comprovació del fitxer era massa estricta i podia rebutjar un fitxer bo. Ara ho prova tres vegades i, si WanGP no pot, el baixa el navegador. Si tot falla, l'error diu què ha arribat.
 

@@ -904,6 +904,14 @@ def create_app(service) -> FastAPI:
         finally:
             path.unlink(missing_ok=True)
 
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/described-move")
+    def described_move(scene_id: str, object_id: str, options: dict = Body(...)):
+        """v321: a figure does what is written."""
+        try:
+            return service.described_move(scene_id, object_id, options)
+        except (ValueError, TypeError) as error:
+            raise HTTPException(400, str(error)) from error
+
     @app.get("/api/face-model")
     def face_model():
         """v315: MediaPipe's face reader (3.7 MB), downloaded the first time; the page runs it."""
@@ -911,6 +919,23 @@ def create_app(service) -> FastAPI:
             return FileResponse(service.face_model(), media_type="application/octet-stream")
         except RuntimeError as error:
             raise HTTPException(502, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/photo-face")
+    def photo_face(scene_id: str, object_id: str, moment: float | None = Body(None, embed=True), keep: bool = Body(False, embed=True)):
+        """v320: the figure's real photo with the figure's face (LivePortrait): a JPEG, or kept in the scene."""
+        try:
+            if keep:
+                return service.photo_face_keep(scene_id, object_id, moment)
+            return Response(service.photo_face(scene_id, object_id, moment), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/scenes/{scene_id}/objects/{object_id}/photo-acts")
+    def photo_acts(scene_id: str, object_id: str):
+        try:
+            return service.photo_acts(scene_id, object_id)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
 
     @app.post("/api/scenes/{scene_id}/face-moves")
     def keep_face_moves(scene_id: str, clip: dict = Body(...)):

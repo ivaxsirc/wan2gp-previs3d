@@ -80,6 +80,7 @@ export const api = {
   installDeepbump: (id) => call('POST', `${BASE}/scenes/${id}/deepbump`),  // v255
   reliefUrl: (id, path) => `${BASE}/scenes/${id}/relief?path=${encodeURIComponent(path)}`,
   moveLikeVideo: (id, objectId, fields) => call('POST', `${BASE}/scenes/${id}/objects/${encodeURIComponent(objectId)}/moves`, form(fields)),  // v314
+  describedMove: (id, objectId, options) => call('POST', `${BASE}/scenes/${id}/objects/${encodeURIComponent(objectId)}/described-move`, options),  // v321
   faceModelUrl: `${BASE}/face-model`,  // v315
   keepFaceMoves: (id, clip) => call('POST', `${BASE}/scenes/${id}/face-moves`, clip),
   castPhoto: (id, objectId, photo, name, body, paint) => call('POST', `${BASE}/scenes/${id}/objects/${encodeURIComponent(objectId)}/cast-photo`, form({photo, name, body, paint: paint ? '1' : '0'})),  // v313
@@ -138,6 +139,13 @@ export const api = {
   checkRealistic: (id, frameId, version) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/check`, {version}),  // v307
   faces: (id, frameId, version) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/faces`, {version}),
   keepFace: (id, frameId, version, face, values) => call('POST', `${BASE}/scenes/${id}/frames/${frameId}/face`, {version, face, values, keep: true}),
+  photoFace: async (id, objectId, moment) => {  // v320
+    const response = await fetch(`${BASE}/scenes/${id}/objects/${objectId}/photo-face`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({moment})});
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `${response.status}`);
+    return response.blob();
+  },
+  keepPhotoFace: (id, objectId, moment) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/photo-face`, {moment, keep: true}),
+  photoActs: (id, objectId) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/photo-acts`),
   facePreview: async (id, frameId, version, face, values) => {
     const response = await fetch(`${BASE}/scenes/${id}/frames/${frameId}/face`, {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({version, face, values, keep: false})});

@@ -6562,7 +6562,7 @@ class PrevisService:
         return self._start("pose", scene_id, f"Character's pose: {figure.get('name') or object_id}", work)
 
     def move_like_video(self, scene_id: str, object_id: str, video: Path, name: str = "", start: float = 0.0, seconds: float = 5.0, rate: int = 8,
-                        person: int = 0, calm: float = 1.0) -> dict[str, Any]:
+                        person: int = 0, calm: float = 1.0, imagine: dict[str, Any] | None = None) -> dict[str, Any]:
         """v314: the figure moves like the person of a video, with its own body, clothes and look. SAM 3D Body reads `rate` stills a second, one by
         one (the model stays loaded between them), and motionclip.make turns them into a motion. person: 0 the largest one, 1.. from the left in
         the first still (then followed by where they are)."""
@@ -6570,9 +6570,14 @@ class PrevisService:
         if figure is None:
             raise ValueError("Choose a figure first.")
         seconds, rate = max(0.5, min(20.0, float(seconds))), max(2, min(24, int(rate)))
-        kept = self.store.keep_file(scene_id, video, "motions", name or "motion")
+        kept = self.store.keep_file(scene_id, video, "motions", name or "motion") if video else ""
+        base = 0.35 if imagine else 0.02  # where reading begins in the progress bar
 
         def work(job: Job):
+            nonlocal kept, video
+            if imagine:
+                video = self._imagine_move(job, figure, imagine)
+                kept = self.store.keep_file(scene_id, video, "motions", "described")
             with tempfile.TemporaryDirectory(prefix="previs3d_moves_") as temporary:
                 done = subprocess.run([ffmpeg_executable(), "-v", "error", "-y", "-ss", f"{max(0.0, float(start)):.3f}", "-t", f"{seconds:.3f}", "-i", str(self.store.resolve(scene_id, kept)),
                                        "-vf", f"fps={rate},scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'", "-q:v", "2", str(Path(temporary) / "still_%04d.jpg")],
@@ -6585,7 +6590,7 @@ class PrevisService:
                 for number, still in enumerate(stills):
                     left = (time.time() - began) / number * (len(stills) - number) if number else 0
                     job.update(text=f"Reading the body in the video: {number + 1} of {len(stills)}" + (f", about {max(1, round(left / 60))} min left" if left > 60 else ""),
-                               progress=0.02 + 0.93 * number / len(stills))
+                               progress=base + (0.95 - base) * number / len(stills))
                     try:
                         data = self._body_poses(job, still, 0 if person <= 0 else -1, job.progress, job.progress, hands=False)
                     except RuntimeError as error:
@@ -6611,13 +6616,45 @@ class PrevisService:
             target = folder / f"{Path(kept).stem}.json"
             target.write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
             length = round((motion["count"] - 1) / motion["fps"], 3)
-            self.store.patch_objects(scene_id, [{"id": object_id, "moves": f"motions/{target.name}", "moves_name": name or Path(video).stem, "moves_length": length, "moves_from": 0.0,
-                                                 "moves_to": length, "moves_at": 0.0, "moves_speed": 1.0, "moves_loop": False, "moves_travel": True, "animation": "", "pose": "stand",
-                                                 "joints": {joint: track[0] for joint, track in motion["joints"].items()}, "pose_photo": "", "lift": 0.0}], author="models")
+            self.store.patch_objects(scene_id, [{"id": object_id, "moves": f"motions/{target.name}", "moves_name": name or Path(kept).stem, "moves_length": length, "moves_from": 0.0,
+                                                 "moves_to": length, "moves_at": 0.0, "moves_video": kept, "moves_speed": 2.0 if imagine and imagine.get("quick") else 1.0, "moves_loop": False, "moves_travel": True, "animation": "", "pose": "stand",
+                                                 "joints": {joint: track[0] for joint, track in motion["joints"].items()}, "pose_photo": "", "lift": 0.0, **({"face_moves_body": False} if imagine else {})}], author="models")
             print(f"[Previs 3D] Motion from a video: {motion['found']} of {motion['looked']} stills read, {length:.1f} s, {time.time() - began:.0f} s of work")
             return {"object": object_id, "moves": True, "found": motion["found"], "looked": motion["looked"], "length": length}
 
-        return self._start("moves", scene_id, f"Motion from a video: {figure.get('name') or object_id}", work)
+        return self._start("moves", scene_id, f"{'A described movement' if imagine else 'Motion from a video'}: {figure.get('name') or object_id}", work)
+
+    # v321 (the user: «WanGP itself could make the video of the body from a prompt; it need not look real, only to be copied»)
+    def _imagine_move(self, job: Job, figure: dict[str, Any], imagine: dict[str, Any]) -> Path:
+        """A plain video of someone doing what is asked, made to be read: alone, whole body, the camera still, a bare studio."""
+        known = [kind for kind in ("minimax_h3_fl2va_pruned", "minimax_h3_fl2va") if self._has_model(kind) is not False]
+        if not known:
+            raise RuntimeError("This WanGP has no MiniMax H3 FL2VA: update WanGP, then restart it.")
+        model = max(known, key=lambda kind: (self._model_ready(kind) or 0, "pruned" in kind))  # the one already downloaded
+        said = self._english(job, re.sub(r"\s+", " ", str(imagine.get("text") or "")).strip()[:600]).rstrip(". ")
+        who = {"woman": "woman", "man": "man", "child": "child"}.get(str(figure.get("body") or ""), "person")
+        view = {"front": "seen from the front", "side": "seen from the side"}.get(str(imagine.get("view") or ""), "seen from a three-quarter front angle")
+        seconds = max(4.5, min(15.0, float(imagine.get("seconds") or 5)))
+        count = 17 * round((seconds * 24 - 5) / 17) + 5  # H3's lengths
+        quick = " The whole action happens in slow motion, at half speed." if imagine.get("quick") else ""
+        prompt = (f"integrated_multimodal_description: [Shot 1] A motion reference video of {count / 24:.0f} seconds in one continuous take. One {who} alone, {view}, in plain fitted dark clothes "
+                  f"with bare hands and visible shoes, on an empty light grey studio floor with a plain grey wall, in even light. The {who} does this: {said}.{quick} The movement is clear, natural and complete, "
+                  f"with real weight on the feet. The camera is locked off on a tripod at waist height in a wide shot: the whole body from head to feet stays inside the frame all the time, with space around it. "
+                  f"No cuts, no other people, no objects that hide the body, no motion blur.\noverall_soundscape: Soft footsteps in a quiet studio.\nnon_diegetic_music: None.")
+        job.update(text="Making the video of the movement (H3, small and fast)", progress=0.02)
+        files = self._generate(job, {"model_type": model, "prompt": prompt, "resolution": "832x480", "video_length": count, "video_prompt_type": "", "image_prompt_type": "", "audio_prompt_type": "",
+                                     "guidance_scale": 1.0, "guidance_phases": 1, "flow_shift": 12.0, "custom_sigmas": "", **self.FILM_FAST}, 0.02, 0.34)
+        made = next((path for path in files if path.suffix.lower() in (".mp4", ".webm", ".mov", ".mkv")), None)
+        if made is None:
+            raise RuntimeError("The video model gave no video.")
+        return made
+
+    def described_move(self, scene_id: str, object_id: str, options: dict[str, Any]) -> dict[str, Any]:
+        """v321: the figure does what is written: H3 makes a video of it, then it is read as any other. options: text, seconds, rate, view, quick, calm."""
+        text = re.sub(r"\s+", " ", str(options.get("text") or "")).strip()
+        if len(text) < 3:
+            raise ValueError("Say what the person does.")
+        return self.move_like_video(scene_id, object_id, None, text[:60], 0.0, 20.0, int(options.get("rate") or 8), 0, float(options.get("calm", 1.0)), {**options, "text": text})
 
     FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 
@@ -6665,6 +6702,10 @@ class PrevisService:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / f"face_{uuid.uuid4().hex[:8]}.json"
         target.write_text(json.dumps(made, separators=(",", ":")), encoding="utf-8")
+        # v320: the actor's own face, picture by picture (small, only here in the scene's folder), for the real photo to act like it
+        crops = clip.get("crops")
+        if isinstance(crops, list) and len(crops) == made["count"] and all(one is None or (isinstance(one, str) and len(one) < 200_000) for one in crops) and any(crops):
+            target.with_name(f"{target.stem}_crops.json").write_text(json.dumps(crops, separators=(",", ":")), encoding="utf-8")
         return {"face_moves": f"motions/{target.name}", "face_moves_length": round((made["count"] - 1) / made["fps"], 3)}
 
     def pose_from_photo(self, scene_id: str, object_id: str, photo: Path, person: int = 0) -> dict[str, Any]:
@@ -12287,6 +12328,155 @@ class PrevisService:
         updated = self.store.add_realistic(scene_id, frame_id, out, f"The face retouched with LivePortrait: {said}")
         out.unlink(missing_ok=True)
         return {"frame": frame_id, "picture": updated["realistic"][-1]}
+
+    # v320: the figure's real photo making the figure's face: a still, or the whole movement of its video
+    def _acting_photo(self, scene_id: str, object_id: str, whole: bool = False) -> tuple[dict[str, Any], Any, Any, np.ndarray]:
+        """(figure, editor, the largest face prepared, the picture): the photo cut round the face, unless whole. Call it holding self._gpu."""
+        from PIL import Image, ImageOps
+        figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id and item.get("type") == "figure"), None)
+        if figure is None or not figure.get("photo"):
+            raise ValueError("Give the figure a real photo first (Who it is → Real photo).")
+        path = self.store.resolve(scene_id, figure["photo"])
+        with Image.open(path) as opened:
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+        image.thumbnail((4096, 4096))
+        editor = self._face_editor()
+        picture = np.asarray(image)
+        key = (str(path), path.stat().st_mtime, "whole" if whole else "cut")
+        kept = self.__dict__.setdefault("_acting_cuts", {})
+        if key not in kept:
+            faces = editor.faces(picture)
+            if not faces:
+                raise ValueError("No face was found in the photo: it has to be seen from the front or three-quarters, and not too small.")
+            face = max(faces, key=lambda one: (one.box[2] - one.box[0]) * (one.box[3] - one.box[1]))
+            if not whole:
+                x0, y0, x1, y1 = face.box
+                half = max(x1 - x0, y1 - y0) * 1.35
+                cx, cy = (x0 + x1) / 2, (y0 + y1) / 2 + 0.1 * (y1 - y0)
+                left, top = int(max(0, cx - half)), int(max(0, cy - half))
+                right, bottom = int(min(image.width, cx + half)), int(min(image.height, cy + half))
+                cut = image.crop((left, top, right, bottom))
+                cut.thumbnail((768, 768))
+                cut = cut.crop((0, 0, cut.width // 2 * 2, cut.height // 2 * 2))
+                picture = np.asarray(cut)
+                faces = editor.faces(picture)
+                if not faces:
+                    raise ValueError("No face was found in the photo: it has to be seen from the front or three-quarters, and not too small.")
+                face = max(faces, key=lambda one: (one.box[2] - one.box[0]) * (one.box[3] - one.box[1]))
+            if len(kept) > 5:
+                kept.pop(next(iter(kept)))
+            kept[key] = (picture, face)
+        picture, face = kept[key]
+        return figure, editor, editor.prepare(picture, face, key=("acting", *key)), picture
+
+    def _acting_motion(self, scene_id: str, figure: dict[str, Any], editor: Any) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """The figure's face video: its clip (face.js), and what LivePortrait reads in the actor's own face (None: read before v320)."""
+        path = self.store.resolve(scene_id, figure["face_moves"])
+        clip = json.loads(path.read_text(encoding="utf-8"))
+        crops_file = path.with_name(f"{path.stem}_crops.json")
+        if not crops_file.is_file():
+            return clip, None
+        kept = self.__dict__.setdefault("_acting_motions", {})
+        if str(path) not in kept:
+            import base64
+            import io
+            from PIL import Image
+            crops, seen, last = json.loads(crops_file.read_text(encoding="utf-8")), [], None
+            for one in crops:
+                if one:
+                    with Image.open(io.BytesIO(base64.b64decode(one))) as opened:
+                        last = np.asarray(opened.convert("RGB").resize((256, 256)))
+                seen.append(last)
+            first = next(one for one in seen if one is not None)
+            motion = editor.read_motion([first if one is None else one for one in seen])
+            # a light touch against the shaking of a phone video
+            face, count = motion["face"], len(seen)
+            weights = {step: float(np.exp(-step * step / 1.3)) for step in range(-2, 3)}
+            motion["face"] = sum(face[np.clip(np.arange(count) + step, 0, count - 1)] * weight for step, weight in weights.items()) / sum(weights.values())
+            # the actor at rest: where the face does the least
+            effort = [sum(row) + 0.02 * sum(abs(value) for value in head) + (0 if one else 9) for row, head, one in zip(clip["weights"], clip["head"], crops)]
+            motion["rest"] = int(np.argmin(effort)) if len(effort) == count else 0
+            if len(kept) > 3:
+                kept.pop(next(iter(kept)))
+            kept[str(path)] = motion
+        return clip, kept[str(path)]
+
+    def _act(self, scene_id: str, object_id: str, moment: float | None, whole: bool = False) -> np.ndarray:
+        from . import faceedit
+        if not self.liveportrait_ready():
+            raise ValueError("Download LivePortrait first: Models → Faces with sliders.")
+        with self._gpu:
+            figure, editor, prepared, _ = self._acting_photo(scene_id, object_id, whole)
+            if moment is not None and figure.get("face_moves"):
+                clip, motion = self._acting_motion(scene_id, figure, editor)
+                index = max(0, min(clip["count"] - 1, round(moment * clip["fps"])))
+                strength = float(figure.get("face_moves_strength", 1.0))
+                if motion is not None:
+                    return editor.act(prepared, motion, min(index, len(motion["face"]) - 1), motion["rest"], strength, figure.get("face_moves_head") is not False)
+                shape = {name: value * strength for name, value in zip(clip["names"], clip["weights"][index])}
+                return editor.edit(prepared, faceedit.values_of(shape, prepared.eyes, prepared.lips))
+            values = faceedit.PRESETS.get(str(figure.get("expression") or ""), {})
+            return editor.edit(prepared, values)
+
+    def photo_face(self, scene_id: str, object_id: str, moment: float | None = None) -> bytes:
+        """The photo with the figure's expression, or its video's face at a moment: a JPEG to look at."""
+        import io
+        from PIL import Image
+        buffer = io.BytesIO()
+        Image.fromarray(self._act(scene_id, object_id, moment)).save(buffer, "JPEG", quality=92)
+        return buffer.getvalue()
+
+    def photo_face_keep(self, scene_id: str, object_id: str, moment: float | None = None) -> dict[str, Any]:
+        """That face in the whole photo, kept as a picture of the scene: the page gives it to the figure as its photo."""
+        from PIL import Image
+        target = self.store.folder(scene_id) / "plates" / f"face_{uuid.uuid4().hex[:8]}.png"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(self._act(scene_id, object_id, moment, whole=True)).save(target)
+        return {"photo": f"plates/{target.name}"}
+
+    def photo_acts(self, scene_id: str, object_id: str) -> dict[str, Any]:
+        """The photo doing the whole of the figure's face video, as a small video."""
+        if not self.liveportrait_ready():
+            raise ValueError("Download LivePortrait first: Models → Faces with sliders.")
+        figure = next((item for item in self.store.get(scene_id)["objects"] if item["id"] == object_id and item.get("type") == "figure"), None)
+        if figure is None or not figure.get("photo"):
+            raise ValueError("Give the figure a real photo first (Who it is → Real photo).")
+        if not figure.get("face_moves"):
+            raise ValueError("Give the figure the face of a video first.")
+
+        def work(job: Job) -> dict[str, Any]:
+            import subprocess
+            import tempfile
+            from PIL import Image
+            from . import faceedit
+            job.update(text="Reading the actor's face (LivePortrait)", progress=0.02)
+            folder = Path(tempfile.mkdtemp(prefix="previs3d_acting_"))
+            try:
+                with self._gpu:
+                    figure, editor, prepared, _ = self._acting_photo(scene_id, object_id)
+                    clip, motion = self._acting_motion(scene_id, figure, editor)
+                    strength, head = float(figure.get("face_moves_strength", 1.0)), figure.get("face_moves_head") is not False
+                    count = min(clip["count"], len(motion["face"])) if motion is not None else clip["count"]
+                    for index in range(count):
+                        if job.cancelled:
+                            raise RuntimeError("Cancelled.")
+                        if motion is not None:
+                            made = editor.act(prepared, motion, index, motion["rest"], strength, head)
+                        else:
+                            made = editor.edit(prepared, faceedit.values_of({name: value * strength for name, value in zip(clip["names"], clip["weights"][index])}, prepared.eyes, prepared.lips))
+                        Image.fromarray(made).save(folder / f"{index:05d}.jpg", quality=94)
+                        if index % 6 == 0:
+                            job.update(text=f"The photo is acting: {index + 1} of {count}", progress=0.05 + 0.9 * index / count)
+                target = self.store.folder(scene_id) / "motions" / f"acting_{uuid.uuid4().hex[:8]}.mp4"
+                done = subprocess.run([ffmpeg_executable(), "-v", "error", "-y", "-framerate", f"{clip['fps']:g}", "-i", str(folder / "%05d.jpg"), "-c:v", "libx264", "-crf", "17",
+                                       "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(target)], capture_output=True, text=True)
+                if done.returncode != 0:
+                    raise RuntimeError(f"The video could not be written: {done.stderr[-300:]}")
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
+            return {"object": object_id, "acting": f"motions/{target.name}", "of": {"photo": figure["photo"], "face_moves": figure["face_moves"]}, "own": motion is not None}
+
+        return self._start("acting", scene_id, f"The photo acts: {figure.get('name') or 'figure'}", work)
 
     def winky_model(self) -> Path | None:
         path = self.root / "models" / self.WINKY["file"]

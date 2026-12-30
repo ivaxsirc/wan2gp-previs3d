@@ -2610,7 +2610,7 @@ export class Stage {
       const spine = at('hips').sub(at('neck')).normalize();  // from the neck down the body
       const arms = Math.round((along('l_shoulder', 'l_elbow').angleTo(spine) + along('r_shoulder', 'r_elbow').angleTo(spine)) / 2 / DEG);
       figures.push({id: entry.data.id, name: entry.data.name, body: entry.data.body || 'man', cast: entry.data.cast || '', description: entry.data.description || '',
-        x: round(((inside(body, 1.1) ? body : inside(chest, 1.02) ? chest : projected).x + 1) / 2, 3), visible, distance: round(distance, 2), head: headAt, face: look.dot(toLens) > 0.05, towards: round(look.dot(toLens), 2), side: round(look.dot(right), 2), shade: this.figureShades?.get(entry.data.id) || 0, gaze, legs, arms, facing: facing.dot(toCamera) > 0.5 ? 'towards the camera' : facing.dot(toCamera) < -0.5 ? 'away from the camera' : 'in profile'});
+        x: round(((inside(body, 1.1) ? body : inside(chest, 1.02) ? chest : projected).x + 1) / 2, 3), visible, distance: round(distance, 2), head: headAt, face: look.dot(toLens) > 0.05, towards: round(look.dot(toLens), 2), side: round(look.dot(right), 2), tilt: round(look.dot(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1)), 2), shade: this.figureShades?.get(entry.data.id) || 0, gaze, legs, arms, facing: facing.dot(toCamera) > 0.5 ? 'towards the camera' : facing.dot(toCamera) < -0.5 ? 'away from the camera' : 'in profile'});
     }
     return figures;
   }

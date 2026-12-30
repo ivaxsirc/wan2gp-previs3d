@@ -11,7 +11,7 @@ import {ASPECTS as LOOK_ASPECTS, rolePhrases, roleLines, sharedAspects, textureL
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '330';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '331';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));

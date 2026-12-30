@@ -1,5 +1,11 @@
 # Previs 3D: versions / versions
 
+## v331
+- **Els caps miren on toca, a Estil.** El model copiava l'angle de la foto, que és de front. Ara una persona girada o d'esquena es dibuixa sense la foto; si té fitxa, només amb la vista que hi correspon. La cara s'hi posa després, de prop.
+- **Es comprova.** Amb LivePortrait instal·lat, el programa mesura cap on mira cada cara: si mira malament, la repeteix un cop, i una cara nova mal girada no es fa servir.
+- També es té en compte si el cap mira amunt o avall (als fotogrames capturats a partir d'ara).
+- Fora els puntets blancs entre els dits i els cabells.
+
 ## v330
 - **Dues persones juntes, a Estil.** Cada persona es dibuixa ara completament sola i sencera, sense veure l'altra, i després es posa al seu lloc: ja no es poden agafar la roba, la cara ni les mans. Primer es fa el lloc buit, i al final una passada suau ho lliga tot.
 - **El cap mira cap on mira la figura.** Es diu si es veu de cara, de perfil o d'esquena, i ja no s'enganxa una cara de front en un cap girat.

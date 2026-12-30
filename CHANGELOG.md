@@ -1,5 +1,13 @@
 # Previs 3D: versions / versions
 
+## v335
+- **«Realista» amb dues persones o més**: el model també veu cada figura com una escultura blanca, sense cabells, perquè no copiï la roba llisa del maniquí. La cara i la roba surten de la foto, o de la roba que has escrit. Amb una persona no canvia res.
+
+## v334
+- **Estil «com una pel·lícula»: roba i cabells de veritat** (idea de l'usuari: li sortia millor amb la figura com una escultura blanca). El model copiava la roba llisa i el casquet de cabells del maniquí. Ara cada persona es captura també en blanc, amb la forma de la roba i sense cabells, i els colors es diuen amb paraules. No cal canviar res a la figura.
+- Els nens i les figures pintades amb una foto es fan com abans.
+- Cal tornar a capturar els fotogrames.
+
 ## v333
 - **Les persones ja no semblen retallades i enganxades** (a Realista amb dues o més persones, i a Estil «com una pel·lícula»). Al final, el model refà la unió amb el lloc: l'aigua, l'herba o el llit tapen el que toca, hi ha ombres on es recolzen, i es completen els trossos de roba que faltaven. Serveix per a qualsevol escena.
 - Els caps es conserven tal com han sortit, amb la llum nova. Si el model els canvia, ho repeteix un cop, i si no, es queda la unió d'abans.

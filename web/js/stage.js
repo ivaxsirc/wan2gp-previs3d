@@ -2171,7 +2171,7 @@ export class Stage {
       this.resize();
     }
     return {clay: await (await fetch(clay)).blob(), depth: await (await fetch(depth)).blob(), mask: mask ? await (await fetch(mask)).blob() : null, place: place ? await (await fetch(place)).blob() : null,
-      solos: await Promise.all(solos.map(async ({id, url}) => ({id, blob: await (await fetch(url)).blob()}))),
+      solos: await Promise.all(solos.map(async ({id, url, statue}) => ({id, blob: await (await fetch(url)).blob(), statue: statue ? await (await fetch(statue)).blob() : null}))),
       ids: ids ? await (await fetch(ids.url)).blob() : null, idsLegend: ids ? ids.legend : [], figures: this.figuresInFrame(camera)};
   }
 
@@ -2352,6 +2352,7 @@ export class Stage {
     const drawn = (node) => node.isMesh || node.isPoints || node.isLine || node.isSprite;
     const canvas = () => Object.assign(document.createElement('canvas'), {width, height}).getContext('2d', {willReadFrequently: true});
     const white = new THREE.MeshBasicMaterial({color: 0xffffff, toneMapped: false, side: THREE.DoubleSide});
+    const sculpture = new THREE.MeshStandardMaterial({color: 0xcfcfd2, roughness: 0.8, side: THREE.DoubleSide}), cloth = new THREE.MeshStandardMaterial({color: 0x9a9da6, roughness: 0.9, side: THREE.DoubleSide});
     this.ground.visible = false;
     try {
       this.scene.traverse((node) => { if (drawn(node)) { moved.push([node, node.layers.mask]); node.layers.mask = 0; } });
@@ -2359,21 +2360,32 @@ export class Stage {
       for (const entry of figures) {
         const own = [];
         entry.node.traverse((node) => { if (before.has(node)) { node.layers.mask = before.get(node); own.push(node); } });
-        this.scene.background = new THREE.Color(0xe8e8e8);
-        renderer.render(this.scene, camera);
-        const colour = canvas();
-        colour.drawImage(renderer.domElement, 0, 0, width, height);
-        const materials = own.filter((node) => node.isMesh).map((node) => [node, node.material]);
-        for (const [node] of materials) node.material = white;
-        this.scene.background = new THREE.Color(0x000000);
-        renderer.render(this.scene, camera);
-        for (const [node, material] of materials) node.material = material;
-        const shape = canvas();
-        shape.drawImage(renderer.domElement, 0, 0, width, height);
-        const pixels = colour.getImageData(0, 0, width, height), alpha = shape.getImageData(0, 0, width, height).data;
-        for (let index = 0; index < alpha.length; index += 4) pixels.data[index + 3] = alpha[index];
-        colour.putImageData(pixels, 0, 0);
-        out.push({id: entry.data.id, url: colour.canvas.toDataURL('image/png')});
+        const shoot = () => {  // what is on now, on nothing
+          this.scene.background = new THREE.Color(0xe8e8e8);
+          renderer.render(this.scene, camera);
+          const colour = canvas();
+          colour.drawImage(renderer.domElement, 0, 0, width, height);
+          const materials = own.filter((node) => node.isMesh).map((node) => [node, node.material]);
+          for (const [node] of materials) node.material = white;
+          this.scene.background = new THREE.Color(0x000000);
+          renderer.render(this.scene, camera);
+          for (const [node, material] of materials) node.material = material;
+          const shape = canvas();
+          shape.drawImage(renderer.domElement, 0, 0, width, height);
+          const pixels = colour.getImageData(0, 0, width, height), alpha = shape.getImageData(0, 0, width, height).data;
+          for (let index = 0; index < alpha.length; index += 4) pixels.data[index + 3] = alpha[index];
+          colour.putImageData(pixels, 0, 0);
+          return colour.canvas.toDataURL('image/png');
+        };
+        const made = {id: entry.data.id, url: shoot()};
+        if (!entry.data.model && !entry.data.skin?.photo && entry.data.body !== 'child') {  // a child keeps the colours of the clothes
+          // v334 (the user: «it does it better when the capture is a white statue»): the model copied the figure's smooth coloured clothes and
+          // its cap of hair. The same figure as a white sculpture: the pose and the shape of the clothes, without colours or hair
+          const kept = own.filter((node) => node.isMesh).map((node) => [node, node.material, node.layers.mask]);
+          for (const [node] of kept) { node.material = node.userData.garment ? cloth : sculpture; if (node.userData.garment === 'hair') node.layers.mask = 0; }
+          try { made.statue = shoot(); } finally { for (const [node, material, mask] of kept) { node.material = material; node.layers.mask = mask; } }
+        }
+        out.push(made);
         for (const node of own) node.layers.mask = 0;
       }
     } finally {
@@ -2381,6 +2393,8 @@ export class Stage {
       this.scene.background = background;
       this.ground.visible = ground;
       white.dispose();
+      sculpture.dispose();
+      cloth.dispose();
     }
     return out;
   }

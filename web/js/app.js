@@ -11,7 +11,7 @@ import {ASPECTS as LOOK_ASPECTS, rolePhrases, roleLines, sharedAspects, textureL
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '333';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '335';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -6546,7 +6546,7 @@ async function captureFrame() {
     const count = state.frames.filter((frame) => frame.camera === camera.id).length + 1;
     await save();  // v66: the set saved first, so the frame's snapshot has the camera (the free view's moves with every capture) where it was
     const frame = await api.capture(state.scene.id, clay, depth, mask, {camera: camera.id, camera_name: camera.name, camera_data: JSON.parse(JSON.stringify(camera)),
-      label: t('{camera}, frame {count}', {camera: camera.name, count}), figures, ids_legend: idsLegend, solos: solos.map((one) => one.id)}, ids, place, solos.map((one) => one.blob));
+      label: t('{camera}, frame {count}', {camera: camera.name, count}), figures, ids_legend: idsLegend, solos: solos.map((one) => one.id), statues: solos.filter((one) => one.statue).map((one) => one.id)}, ids, place, solos.map((one) => one.blob), solos.filter((one) => one.statue).map((one) => one.statue));
     state.frames.push(frame);
     renderFrames();
   } catch (error) { fail(error); } finally { button.disabled = false; }
@@ -7342,7 +7342,7 @@ function drawDialog(frame, version = (frame.realistic || []).length - 1) {
   show();
   const faces = h('input', {type: 'checkbox', checked: true});
   openDialog(h('h3', {}, t('Draw it: {label}', {label: frame.label})), picture, fieldRow(t('Style'), styleChips), fieldRow(t('It starts from'), source), sourceNote,
-    people.length && !frame.solos ? h('p', {class: 'note'}, t('This frame is from before version 330: capture it again, so that each person is drawn alone and whole.')) : null,
+    people.length && !frame.statues ? h('p', {class: 'note'}, t('This frame is from an earlier version: capture it again, and the people come out better.')) : null,
     people.length ? h('div', {class: 'field-stack'}, h('span', {}, t('The characters, in this style')), characters, h('p', {class: 'note'}, t('From a photo, or invented from your words, each person becomes a character of this style, seen from the front, three-quarters and in profile: check it here, and every frame will use that face.'))) : null,
     drawings.length ? fieldRow(t('Same hand and characters as'), likeRow, t('Another drawing of this set: so the same person is the same character in every shot')) : h('p', {class: 'note'}, t('This will be the first drawing of the set: the next ones can copy its hand and its characters.')),
     fieldRow(t('More about the look'), text), fieldRow(t('Model'), model),
@@ -9189,7 +9189,7 @@ async function houseTour() {
       if (!camera) continue;
       const {clay, depth, mask, ids, idsLegend, figures, place, solos} = await stage.capture(camera.id);
       const frame = await api.capture(state.scene.id, clay, depth, mask, {camera: camera.id, camera_name: camera.name, camera_data: JSON.parse(JSON.stringify(camera)),
-        label: camera.name, figures, ids_legend: idsLegend, solos: solos.map((one) => one.id)}, ids, place, solos.map((one) => one.blob));
+        label: camera.name, figures, ids_legend: idsLegend, solos: solos.map((one) => one.id), statues: solos.filter((one) => one.statue).map((one) => one.id)}, ids, place, solos.map((one) => one.blob), solos.filter((one) => one.statue).map((one) => one.statue));
       state.frames.push(frame);
       count += 1;
       renderFrames();

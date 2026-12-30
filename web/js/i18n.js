@@ -1251,7 +1251,7 @@ const CA = {
   "Joining the people to the place": "Ajuntant les persones amb el lloc",
   "Joining the people to the place: once more": "Ajuntant les persones amb el lloc: una altra vegada",
   "Tying the people to the place": "Lligant les persones amb el lloc",
-  "This frame is from before version 330: capture it again, so that each person is drawn alone and whole.": "Aquest fotograma és d’abans de la versió 330: torna’l a capturar, perquè cada persona es dibuixi sola i sencera.",
+  "This frame is from an earlier version: capture it again, and the people come out better.": "Aquest fotograma és d’una versió anterior: torna’l a capturar i les persones sortiran millor.",
   "I have their sheet…": "Ja tinc la fitxa…",
   "The sheet is one wide picture with the three views side by side: front, three-quarters and profile.": "La fitxa és una sola imatge ampla amb les tres vistes de costat: de cara, de tres quarts i de perfil.",
   "In film: someone invented, or your AI character’s sheet. Not real photos.": "En pel·lícula: algú inventat o la fitxa del teu personatge d'IA. Fotos reals, no.",

@@ -589,7 +589,7 @@ class SceneStore:
         temporary.write_text(json.dumps(frames, indent=1), encoding="utf-8")
         _replace(temporary, path)
 
-    def add_frame(self, scene_id: str, clay: Path, depth: Path | None, meta: dict[str, Any], mask: Path | None = None, ids: Path | None = None, place: Path | None = None, solos: list[Path] | None = None) -> dict[str, Any]:
+    def add_frame(self, scene_id: str, clay: Path, depth: Path | None, meta: dict[str, Any], mask: Path | None = None, ids: Path | None = None, place: Path | None = None, solos: list[Path] | None = None, statues: list[Path] | None = None) -> dict[str, Any]:
         with self.lock:
             scene = self.get(scene_id)
             frame_id = new_id("frame")
@@ -605,6 +605,9 @@ class SceneStore:
                      # each person alone and whole, with transparency: {figure's id: path}
                      "solos": {str(key): self.keep_file(scene_id, path, "frames", f"{frame_id}_solo{index}.png")
                                for index, (key, path) in enumerate(zip(meta.get("solos") if isinstance(meta.get("solos"), list) else [], solos or []))},
+                     # v334: the same as white sculptures (the clothes' shape, no colours, no hair), for the film style
+                     "statues": {str(key): self.keep_file(scene_id, path, "frames", f"{frame_id}_statue{index}.png")
+                                 for index, (key, path) in enumerate(zip(meta.get("statues") if isinstance(meta.get("statues"), list) else [], statues or []))},
                      # which object each pixel shows, one flat colour each ("ids_legend": [{"id", "color": [r, g, b]}]): the realistic pass
                      # checks and repaints each object alone
                      "ids": self.keep_file(scene_id, _flatten(ids), "frames", f"{frame_id}_ids.png") if ids else None,

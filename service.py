@@ -5188,6 +5188,34 @@ def head_words(entry: dict[str, Any]) -> str:
     return f"the head seen from behind{bent}: the back of the hair, the face not seen"
 
 
+def colour_word(value: str) -> str:
+    """v334: a colour (#rrggbb) in words."""
+    import colorsys
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(value or "")):
+        return ""
+    red, green, blue = (int(value[at:at + 2], 16) / 255 for at in (1, 3, 5))
+    hue, _, _ = colorsys.rgb_to_hsv(red, green, blue)
+    light, strength, hue = (max(red, green, blue) + min(red, green, blue)) / 2, max(red, green, blue) - min(red, green, blue), hue * 360
+    if strength < 0.07:
+        return "black" if light < 0.14 else "dark grey" if light < 0.35 else "grey" if light < 0.65 else "light grey" if light < 0.85 else "white"
+    if light > 0.72 and strength < 0.3 and 25 <= hue <= 70:
+        return "cream"
+    if 12 <= hue < 48 and light < 0.6 and strength < 0.6:
+        return "very dark brown" if light < 0.13 else "dark brown" if light < 0.28 else "brown" if light < 0.45 else "beige"
+    name = next(word for limit, word in ((12, "red"), (42, "orange"), (68, "yellow"), (165, "green"), (195, "teal"), (255, "blue"), (292, "purple"), (345, "pink"), (361, "red")) if hue < limit)
+    grade = "very dark " if light < 0.12 else "dark " if light < 0.33 else "light " if light > 0.7 else ""
+    return f"{grade}{'greyish ' if strength < 0.16 else ''}{name}"
+
+
+def outfit_told(outfit: dict[str, Any]) -> str:
+    """v334: the clothes a figure wears, in words, for a picture of it without colours."""
+    usual = {"top": "#6b7f99", "bottom": "#3b4150", "shoes": "#2b2623"}  # character.js OUTFIT_COLORS
+    names = {"tshirt": "T-shirt", "longsleeve": "long-sleeved top", "tank": "sleeveless top", "jacket": "jacket", "bikini": "bikini top", "swimsuit": "swimsuit",
+             "trousers": "trousers", "shorts": "shorts", "skirt": "skirt", "longskirt": "long skirt", "briefs": "bikini bottom"}
+    worn = [f"{colour_word(outfit.get(f'{part}_color') or usual[part])} {names[outfit[part]]}" for part in ("top", "bottom") if outfit.get(part) in names]
+    return ", ".join(worn + ([f"{colour_word(outfit.get('shoes_color') or usual['shoes'])} shoes"] if outfit.get("shoes") else []))
+
+
 def head_seen(entry: dict[str, Any]) -> str:
     """v331: "front", "three", "profile" or "away": which view of a person says how this head looks."""
     towards = entry.get("towards")
@@ -12971,18 +12999,30 @@ class PrevisService:
             # v299 (the user: «the face the right one, and the clothes the ones you want or the reference image's»): other clothes, in words
             # or from a photo of them. AnyAngle only turns the photo (its clothes too): PoseStudio or P-H3 draw them instead.
             clothes = str(item.get("clothes") or "").strip().rstrip(".")
+            clothes = self._english(job, clothes).rstrip(". ") if several and clothes else clothes  # v335
             clothes_photo = folder / str(item.get("clothes_photo") or "")
             clothes_photo = clothes_photo if item.get("clothes_photo") and clothes_photo.is_file() else None
             if (clothes or clothes_photo) and own == "anyangle":
                 own = "posestudio" if lora is not None else "h3"
                 print(f"[Previs 3D] {item.get('name') or 'A person'} wears other clothes than in the photo: drawn by "
                       f"{'PoseStudio' if own == 'posestudio' else 'P-H3-Image'} (AnyAngle keeps the photo's clothes)")
+            # v335: with several people, the figure as a white sculpture (as in the film style): its smooth clothes and its cap of hair were copied
+            statue = (frame.get("statues") or {}).get(item["id"]) if several and own in ("posestudio", "h3") else None
+            if statue:
+                with Image.open(self.store.resolve(scene_id, statue)) as opened:
+                    white = np.asarray(opened.convert("RGBA").resize((width, height), Image.LANCZOS))
+                bare = white[..., 3] > 127
+                if (bare & mask).sum() > 0.4 * mask.sum():
+                    clay, region = white[..., :3], (bare & mask)[sy0:sy1, sx0:sx1]
+                else:
+                    statue = None
             if own == "posestudio":  # in grey, as the PoseStudio mannequin is (its shading kept: the pose reads from it, nothing of its colour)
                 shade = clay[sy0:sy1, sx0:sx1].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
                 shade = np.clip(70 + (shade - shade[region].min()) / max(float(np.ptp(shade[region])), 1.0) * 150, 0, 255).astype(np.uint8)
                 patch[region] = np.repeat(shade[..., None], 3, axis=2)[region]
             else:  # in its own colours, as AnyAngle Studio gives its render: the clothes and the face in it tie it to the photo
                 patch[region] = clay[sy0:sy1, sx0:sx1][region]
+            region = mask[sy0:sy1, sx0:sx1]  # where they go: the whole figure, with its hair
             area = (4 if own == "h3" else 1) * 1024 * 1024
             scale = (area / (cw * ch)) ** 0.5
             gw, gh = max(256, int(cw * scale) // 16 * 16), max(256, int(ch * scale) // 16 * 16)
@@ -13020,6 +13060,8 @@ class PrevisService:
                 face = " ".join(filter(None, [f"{head[0].upper()}{head[1:]}, exactly as the mannequin's.", eyes_words(entry), face]))
             if face:
                 settings = {**settings, "prompt": f"{settings['prompt'].rstrip()} {face}"}
+            if statue:
+                settings = {**settings, "prompt": f"{settings['prompt'].rstrip().rstrip('.')}. The mannequin gives only the pose: the clothes are real cloth with weave, seams, folds and creases, the hair is real hair."}
             hx, hy, hs = entry.get("head") or (0, 0, 0)
             made = None
             for attempt in range(2):
@@ -15431,14 +15473,16 @@ class PrevisService:
         for number, one in enumerate(order):
             area = areas[one["id"]]
             colours, solid = figures, area
-            solo = (frame.get("solos") or {}).get(one["id"]) if whole_figures else None
+            statue = (frame.get("statues") or {}).get(one["id"]) if whole_figures and film else None  # v334
+            solo = statue or ((frame.get("solos") or {}).get(one["id"]) if whole_figures else None)
             if solo:  # the figure whole, with what others hide of it (cut hands and legs came out as broken ones)
                 with Image.open(self.store.resolve(scene_id, solo)) as opened:
                     alpha = np.asarray(opened.convert("RGBA").resize((width, height), Image.LANCZOS))
                 if (alpha[..., 3] > 127).any():
                     colours, solid = alpha[..., :3], (alpha[..., 3] > 127)
             hidden = solid & ~area  # there something else stands in front of them
-            ys, xs = np.nonzero(solid)
+            outline = solid | area  # a sculpture has no hair, the figure does: its place counts
+            ys, xs = np.nonzero(outline)
             w, h = int(xs.max() - xs.min()) + 1, int(ys.max() - ys.min()) + 1
             aspect = "16:9" if w > h * 1.3 else "9:16" if h > w * 1.3 else "1:1"
             ratio = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0}[aspect]
@@ -15447,7 +15491,7 @@ class PrevisService:
             x0, y0 = int(round((xs.min() + xs.max()) / 2 - cw / 2)), int(round((ys.min() + ys.max()) / 2 - ch / 2))
             sx0, sy0, sx1, sy1 = max(0, x0), max(0, y0), min(width, x0 + cw), min(height, y0 + ch)
             here = np.zeros((ch, cw), np.uint8)
-            here[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = solid[sy0:sy1, sx0:sx1]
+            here[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = outline[sy0:sy1, sx0:sx1]
             alone = np.full((ch, cw, 3), POSE_BACKGROUND, np.uint8)
             shown = alone[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0]
             shown[solid[sy0:sy1, sx0:sx1]] = colours[sy0:sy1, sx0:sx1][solid[sy0:sy1, sx0:sx1]]
@@ -15457,7 +15501,7 @@ class PrevisService:
             job.update(text=f"{one['name']}, alone ({number + 1} of {len(order)})")
             verb = "Photograph" if film else "Draw"
             refs, temporary = [str(cut)], [cut]
-            lines = [f"{named(1)} shows one mannequin alone on a plain grey background, {one['pose']}, with {one['head']}. {verb} one living {one['kind']} exactly in its place: the same pose of the body, arms, hands, fingers and legs, "
+            lines = [f"{named(1)} shows one {'white sculpture' if statue else 'mannequin'} alone on a plain grey background, {one['pose']}, with {one['head']}. {verb} one living {one['kind']} exactly in its place: the same pose of the body, arms, hands, fingers and legs, "
                      f"the same size and place in the picture, seen from exactly the same angle, {one['head']}. {eyes_words(one['entry'], one['eyes'])} {one['line']}"]
             # v331: a photo from the front turned every head to the camera. Seen from the front, the photo or the whole sheet; turned, only the sheet's
             # view from there; from behind, or with a photo only, neither: the hair as the figure's, and the face afterwards, from close up.
@@ -15469,6 +15513,8 @@ class PrevisService:
                 refs.append(str(view))
                 lines.append(f"Who it is: the person of {named(2)}: that face, those features, that hair{'' if film else ', redrawn in this style and never as a photograph'}. "
                              f"{'' if sure else 'They may look to the other side there. '}The head's angle is always that of {named(1)}; nothing else is taken from {named(2)}.")
+            elif not likeness and statue:
+                lines.append(f"The hair: {one['hair_told'] or 'natural'}, real hair, strand by strand." if one.get("hair_told") != "bald" else "The head is bald.")
             elif not likeness:
                 lines.append(f"The hair has the length, the cut and the colour it has in {named(1)}{', as real hair' if film else ''}{': ' + one['hair'] if one.get('hair') else ''}.")
             if likeness == "all":
@@ -15492,11 +15538,16 @@ class PrevisService:
                     temporary.append(dressed)
                 refs.append(str(rgb_copy(dressed)))
                 lines.append(f"Their clothes are those of {named(len(refs))}: only the clothes, not its person, pose or background.")
+            elif statue and not one.get("worn"):
+                lines.append(f"They wear {one['told'] or 'plain everyday clothes'}, cut as the clothes of the sculpture.")
             elif not one.get("worn"):
                 lines.append(f"Their clothes have the shapes and the colours the mannequin wears in {named(1)}.")
+            if statue:
+                lines.append(f"The sculpture in {named(1)} says only the pose, the size, the angle and the cut of the clothes: its smooth white surface is never copied, and its clothes are the parts in darker grey. "
+                             f"The clothes are real cloth with weave, seams, folds and creases that follow the body and its weight; the skin has pores, the hands have nails and lines.")
             if scene:
                 lines.append(f"They are in this scene, for the light on them and whether they are wet: {scene}. But the scene itself is not shown.")
-            lines.append(f"{'A frame of a live-action film: real skin, hair and cloth.' if film else f'The style: {DRAW_STYLES[style][0]}.'} Where the mannequin ends in a flat cut, the person ends there too. The background stays the same plain grey, with nothing else in it: "
+            lines.append(f"{'A frame of a live-action film: real skin, hair and cloth.' if film else f'The style: {DRAW_STYLES[style][0]}.'} Where the figure ends in a flat cut, the person ends there too. The background stays the same plain grey, with nothing else in it: "
                          f"no floor, no water, no shadow, nobody else. No text.")
             plain = [line for line in lines if not line.startswith("Who it is:")]
             if dressed is not None and likeness:  # without the likeness, the clothes' photo is the second picture
@@ -15508,7 +15559,7 @@ class PrevisService:
                     now_lines, now_refs = (lines, refs) if not attempt else (plain, [refs[0], *(refs[2:] if likeness else refs[1:])])
                     if attempt:
                         if likeness:
-                            now_lines = [*now_lines, f"The hair has the length, the cut and the colour it has in {named(1)}."]
+                            now_lines = [*now_lines, f"The hair: {one['hair_told'] or 'natural'}." if statue else f"The hair has the length, the cut and the colour it has in {named(1)}."]
                         now_lines = [*now_lines, f"Very important: {one['head']}, as in {named(1)}. The face is not turned to the viewer."]
                     settings = edit_settings(self.config(), model, aspect, " ".join(now_lines), now_refs, lora_scale=0.0)
                     if model != "h3":
@@ -15749,13 +15800,15 @@ class PrevisService:
                     sex = {"woman": "female", "man": "male, with a man's face and build"}.get(kind, "")
                     hair = {"short": "short hair", "long": "long hair", "bun": "hair in a bun", "ponytail": "hair in a ponytail"}.get(str((item.get("outfit") or {}).get("hair") or "") if item.get("human") else "", "")
                     sheet = sheets.get(entry["id"])
+                    outfit = (item.get("outfit") or {}) if item.get("human") else {}
+                    hair_told = "bald" if outfit.get("hair") == "none" and not item.get("plain") else f"{colour_word(outfit.get('hair_color') or '#3b2a1f')} {hair}" if hair else ""
                     if apart:
                         doing = POSE_WORDS.get(str(objects[entry["id"]].get("pose") or "stand"), "standing")
                         about = f"This is a {kind}{' (' + ', '.join(filter(None, [sex, hair if not sheet and entry['id'] not in photos else ''])) + ')' if sex else ''}{': ' + said if said else ''}."
                         worn = str(item.get("clothes_photo") or "")
                         worn = worn if worn and (folder / worn).is_file() else ""
                         if clay or sheet or worn:
-                            cast.append({"id": entry["id"], "name": item.get("name") or kind, "kind": kind, "pose": doing, "line": about, "head": head_words(entry), "entry": entry, "eyes": str(item.get("eyes") or ""), "hair": hair, "worn": words[1], "sheet": sheet, "photo": photos.get(entry["id"]), "clothes": worn, "distance": float(entry.get("distance") or 0)})
+                            cast.append({"id": entry["id"], "name": item.get("name") or kind, "kind": kind, "pose": doing, "line": about, "head": head_words(entry), "entry": entry, "eyes": str(item.get("eyes") or ""), "hair": hair, "told": outfit_told(item.get("outfit") or {}) if item.get("human") else "", "hair_told": hair_told, "worn": words[1], "sheet": sheet, "photo": photos.get(entry["id"]), "clothes": worn, "distance": float(entry.get("distance") or 0)})
                         if clay and not empty:
                             lines.append(f"The {kind}{where(index)}, about {round(float(entry.get('x', 0.5)) * 100)}% across the picture, is {doing}{'; ' + ', '.join(filter(None, [sex, hair])) if sex or hair else ''}{': ' + said if said else ''}.")
                         continue

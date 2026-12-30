@@ -1,5 +1,10 @@
 # Previs 3D: versions / versions
 
+## v332
+- **Dues persones juntes, també a Realista.** Si es tocaven, el programa les veia com una de sola i en podia pintar una dues vegades. Ara cadascuna es fa sola i sencera, des de la seva figura, i es posa al seu lloc sense tapar l'altra.
+- Amb dues o més persones, també es diu cap on mira cada cap i, amb LivePortrait, es comprova.
+- Amb **una** persona, «Realista» fa exactament el mateix que abans.
+
 ## v331
 - **Els caps miren on toca, a Estil.** El model copiava l'angle de la foto, que és de front. Ara una persona girada o d'esquena es dibuixa sense la foto; si té fitxa, només amb la vista que hi correspon. La cara s'hi posa després, de prop.
 - **Es comprova.** Amb LivePortrait instal·lat, el programa mesura cap on mira cada cara: si mira malament, la repeteix un cop, i una cara nova mal girada no es fa servir.

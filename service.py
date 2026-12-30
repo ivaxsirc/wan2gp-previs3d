@@ -12877,7 +12877,23 @@ class PrevisService:
         turbo = "turbo" in model
         share = (high - low) / (len(figures) + 2)
         placed = []
-        for item in figures:
+        # v332 (two people touching were one piece, and one of them was drawn twice): with several people, each one by their own white in the
+        # mask, the farthest first, from their figure whole and alone; one person alone goes as always
+        shown = {entry["id"]: entry for entry in frame.get("figures") or [] if entry.get("visible", True)}
+        several = len(shown) > 1 and all(entry.get("shade") for entry in shown.values())
+        areas = {key: self._own_area(scene_id, frame, entry, (width, height)) for key, entry in shown.items()} if several else {}
+        solos: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        if several:
+            for item in sorted(figures, key=lambda one: -float(shown[one["id"]].get("distance") or 0)):
+                if areas[item["id"]].sum() >= 0.0015 * width * height:
+                    placed.append((item, areas[item["id"]]))
+                    solo = (frame.get("solos") or {}).get(item["id"])
+                    if solo:
+                        with Image.open(self.store.resolve(scene_id, solo)) as opened:
+                            whole = np.asarray(opened.convert("RGBA").resize((width, height), Image.LANCZOS))
+                        if (whole[..., 3] > 127).any():
+                            solos[item["id"]] = (whole[..., :3], whole[..., 3] > 127)
+        for item in [] if several else figures:
             if not big:
                 break
             piece = min(big, key=lambda n: abs(centres[n][0] - item["screen_x"] * width))
@@ -12899,10 +12915,16 @@ class PrevisService:
         for _, mask in placed:
             gone |= mask.astype(np.uint8)
         gone = cv2.dilate(gone * 255, np.ones((max(9, width // 22),) * 2, np.uint8))  # v245: wider (a thin trace of the old one stayed)
+        redrawn = {item["id"] for item, _ in placed}
+        for key, area in areas.items():  # v332: somebody without a photo beside them stays
+            if key not in redrawn:
+                gone[area] = 0
         gone_path = folder / "frames" / f"{frame['id']}_people_gone_mask.png"
         Image.fromarray(gone).filter(ImageFilter.GaussianBlur(4)).save(gone_path)
-        plate_settings = {"model_type": model, "prompt": "Remove the person. Fill the place with what is behind them, continuing the floor, the walls and "
-                          "everything around exactly, with the same light. No person.",
+        plate_settings = {"model_type": model, "prompt": ("Remove the person. Fill the place with what is behind them, continuing the floor, the walls and "
+                          "everything around exactly, with the same light. No person.") if len(placed) < 2 else (
+                              "Remove all the people in the masked place. Fill it with what is behind them, continuing the floor, the walls and "
+                              "everything around exactly, with the same light. Nobody there."),
                           "image_mode": 2, "video_prompt_type": "VAG", "image_guide": str(picture), "image_mask": str(gone_path), "image_refs": None,
                           "resolution": f"{width}x{height}", "denoising_strength": 1.0, "masking_strength": 1.0,
                           "num_inference_steps": 8 if turbo else 30, "guidance_scale": 1.0 if turbo else 4.0, "sample_solver": "qwen21_turbo" if turbo else "default"}
@@ -12920,7 +12942,9 @@ class PrevisService:
         result = np.asarray(base).copy()
         touched = np.zeros((height, width), bool)
         low += share
-        for number, (item, mask) in enumerate(placed):
+        own_clay = clay
+        for number, (item, seen_mask) in enumerate(placed):
+            clay, mask = solos.get(item["id"], (own_clay, seen_mask))
             ys, xs = np.nonzero(mask)
             cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
             # v239: a tall frame round the person (as AnyAngle Studio's guide is: 870x1536), not a square where they were small
@@ -12990,15 +13014,35 @@ class PrevisService:
                                 "its identity, face, hair, clothing, materials and colors stay the same",
                                 f"its identity, face and hair stay the same, but it wears {wear} instead of its own clothes"), "image_mode": 1, "video_prompt_type": "KI", "image_refs": refs,
                             "resolution": f"{gw}x{gh}", "num_inference_steps": 8, "guidance_scale": 1.0, "sample_solver": "euler"}
+            entry = shown.get(item["id"]) or {}
+            if several and entry.get("towards") is not None and item.get("eyes") != "camera":  # v332: where the head looks, as in Style
+                head = head_words(entry)
+                face = " ".join(filter(None, [f"{head[0].upper()}{head[1:]}, exactly as the mannequin's.", eyes_words(entry), face]))
             if face:
                 settings = {**settings, "prompt": f"{settings['prompt'].rstrip()} {face}"}
-            made = next((path for path in self._generate(job, settings, low + share * number, low + share * (number + 1))
-                         if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+            hx, hy, hs = entry.get("head") or (0, 0, 0)
+            made = None
+            for attempt in range(2):
+                again = next((path for path in self._generate(job, settings, low + share * number, low + share * (number + 1))
+                              if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+                made = again or made
+                if again is None or not several or not hs or item.get("eyes") == "camera":
+                    break
+                with Image.open(again) as opened:
+                    look = np.asarray(opened.convert("RGB"))
+                turn = self._face_turn(look, ((hx * width - x0) * look.shape[1] / cw, (hy * height - y0) * look.shape[0] / ch), 2 * hs * height * look.shape[0] / ch)
+                wrong = turned_wrong(turn, entry)
+                print(f"[Previs 3D] {name}: head {head_seen(entry)}, measured {'nothing' if turn is None else round(turn, 2)}{' (turned the wrong way)' if wrong else ''}")
+                if not wrong:
+                    break
+                if not attempt:
+                    job.update(text=f"{name} looked the wrong way: once more")
             if made is None:
                 continue
             self.store.keep_file(scene_id, made, "frames", f"{frame['id']}_person_{own}{made.suffix}")
             with Image.open(made) as opened:
                 person = np.asarray(opened.convert("RGB").resize((cw, ch), Image.LANCZOS))
+            backdrop = np.median(np.concatenate([person[:6].reshape(-1, 3), person[-6:].reshape(-1, 3), person[:, :6].reshape(-1, 3), person[:, -6:].reshape(-1, 3)]), axis=0).astype(np.int16)
             # the person cut out: Magic Mask's «person» when it can, else where the picture is far from the grey; never far from the figure
             far = None
             try:
@@ -13032,7 +13076,26 @@ class PrevisService:
             near_figure[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = region
             near_figure = cv2.dilate(near_figure, np.ones((max(3, ch // 5),) * 2, np.uint8))
             matte = (far & near_figure).astype(np.float32)
-            matte = cv2.GaussianBlur(matte, (0, 0), max(1.0, ch / 400))[..., None]
+            if several:  # the background's colour between the fingers and round the edge, as in Style
+                away = np.abs(person.astype(np.int16) - backdrop).max(axis=2)
+                inside = np.zeros((ch, cw), np.uint8)
+                inside[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = region
+                deep = cv2.distanceTransform(inside, cv2.DIST_L2, 5) > max(6, 0.04 * (ys.max() - ys.min()))
+                flat = (away <= 12).astype(np.uint8)
+                matte[((flat > 0) | ((cv2.dilate(flat, np.ones((5, 5), np.uint8)) > 0) & (away <= 90))) & ~deep] = 0
+                matte = cv2.erode(matte, np.ones((3, 3), np.uint8))
+            if several:  # v332: nobody over another person's own place, nor over what stands in front of them
+                theirs = np.zeros((height, width), bool)
+                for key, area in areas.items():
+                    if key != item["id"]:
+                        theirs |= area
+                blocked = (theirs | (mask & ~seen_mask)) & ~seen_mask
+                if (mask & ~seen_mask).any():  # nor the outline of what is hidden
+                    to_hidden = cv2.distanceTransform((~(mask & ~seen_mask)).astype(np.uint8), cv2.DIST_L2, 5)
+                    to_seen = cv2.distanceTransform((~seen_mask).astype(np.uint8), cv2.DIST_L2, 5)
+                    blocked |= to_hidden < to_seen
+                matte[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0][blocked[sy0:sy1, sx0:sx1]] = 0
+            matte = cv2.GaussianBlur(matte, (0, 0), 0.9 if several else max(1.0, ch / 400))[..., None]
             target = result[sy0:sy1, sx0:sx1].astype(np.float32)
             piece = person[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0].astype(np.float32)
             weight = matte[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0]

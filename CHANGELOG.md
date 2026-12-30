@@ -1,5 +1,10 @@
 # Previs 3D: versions / versions
 
+## v333
+- **Les persones ja no semblen retallades i enganxades** (a Realista amb dues o més persones, i a Estil «com una pel·lícula»). Al final, el model refà la unió amb el lloc: l'aigua, l'herba o el llit tapen el que toca, hi ha ombres on es recolzen, i es completen els trossos de roba que faltaven. Serveix per a qualsevol escena.
+- Els caps es conserven tal com han sortit, amb la llum nova. Si el model els canvia, ho repeteix un cop, i si no, es queda la unió d'abans.
+- L'anime i «Realista» amb una persona no canvien.
+
 ## v332
 - **Dues persones juntes, també a Realista.** Si es tocaven, el programa les veia com una de sola i en podia pintar una dues vegades. Ara cadascuna es fa sola i sencera, des de la seva figura, i es posa al seu lloc sense tapar l'altra.
 - Amb dues o més persones, també es diu cap on mira cada cap i, amb LivePortrait, es comprova.

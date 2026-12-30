@@ -13106,6 +13106,10 @@ class PrevisService:
         pasted = folder / "frames" / f"{frame['id']}_people_pasted.png"
         Image.fromarray(result).save(pasted)
         self.store.keep_file(scene_id, pasted, "frames", f"{frame['id']}_people_pasted.png")
+        if several:  # v333
+            joined = self._tie_people(job, scene_id, frame, pasted, touched, model, high - share, high)
+            if joined is not None:
+                return joined
         # one light pass around them: the same light, shadows on the floor, the old figure's edges gone
         job.update(text="Blending the people into the place")
         around = cv2.dilate(touched.astype(np.uint8) * 255, np.ones((max(5, width // 60),) * 2, np.uint8))
@@ -15584,6 +15588,10 @@ class PrevisService:
         # one light pass round them: the light of the place, their shadows, the water where they go into it
         painter = model if model.startswith("qwen_image_21") else "qwen_image_21_turbo_7B"
         turbo = "turbo" in painter
+        if film:  # v333
+            joined = self._tie_people(job, scene_id, frame, target, touched, painter, high - step, high, scene)
+            if joined is not None:
+                return joined
         around = cv2.dilate(touched.astype(np.uint8) * 255, np.ones((max(9, width // 30),) * 2, np.uint8))
         around_path = folder / "frames" / f"around_{uuid.uuid4().hex[:6]}.png"
         Image.fromarray(around).filter(ImageFilter.GaussianBlur(4)).save(around_path)
@@ -15602,6 +15610,76 @@ class PrevisService:
         finally:
             around_path.unlink(missing_ok=True)
         return tied or target
+
+    def _tie_people(self, job: Job, scene_id: str, frame: dict[str, Any], pasted: Path, touched: np.ndarray, model: str, low: float, high: float, scene: str = "") -> Path | None:
+        """v333 (the user: a man cut out over the sea, no water round him): a light repaint could not make the place cover anybody. The edit model
+        makes the whole picture again as one photograph (what each person rests on or goes into), of which only what is round the people is taken,
+        moved back if it slid; and each head stays the one there was, in the new light. For any place. None when the heads were changed."""
+        from PIL import Image, ImageFilter
+        import cv2
+        with Image.open(pasted) as opened:
+            before = np.asarray(opened.convert("RGB"))
+        height, width = before.shape[:2]
+        aspect = min(QWEN_SIZES, key=lambda key: abs(int(QWEN_SIZES[key].split("x")[0]) / int(QWEN_SIZES[key].split("x")[1]) - width / height))
+        text = ("<image1> is a photo montage: people cut out and pasted on a photograph of a place. Make it one real photograph, taken at once, with nothing moved: the same camera and framing, the same place, the same people "
+                "in the same positions and sizes, with the same faces, hair, clothes, hands and gestures, each head turned exactly as it is and looking where it looks. "
+                "Repair where they meet the place. Whoever goes into something (water, grass, snow, sand, a bed) goes on inside it, and it covers them: no cut-out edge, its surface meets the body in an uneven line, "
+                "and water makes ripples, reflections and wet cloth there. Whoever stands, sits, lies or leans on something rests on it with their weight, with contact shadows, and their clothes fall over it. "
+                "Complete torn or missing bits of clothes, hands and feet. The light and the colours of the place fall on everybody. Nobody and nothing new."
+                + (f" The place: {scene}." if scene else ""))
+        heads = [entry["head"] for entry in frame.get("figures") or [] if entry.get("visible", True) and isinstance(entry.get("head"), list) and len(entry["head"]) == 3
+                 and 0 < entry["head"][0] < 1 and 0 < entry["head"][1] < 1]
+        grey = lambda image: cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)  # noqa: E731
+        for attempt in range(2):
+            job.update(text="Joining the people to the place" if not attempt else "Joining the people to the place: once more")
+            settings = edit_settings(self.config(), model, aspect, text, [str(pasted)], lora_scale=0.0)
+            settings.update({"activated_loras": [], "loras_multipliers": ""})
+            try:
+                made = next((path for path in self._generate(job, settings, low, high) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+            except RuntimeError as error:
+                if job.cancelled:
+                    raise
+                print(f"[Previs 3D] The people could not be joined to the place: {error}")
+                return None
+            if made is None:
+                return None
+            with Image.open(made) as opened:
+                after = np.asarray(opened.convert("RGB").resize((width, height), Image.LANCZOS))
+            # each head must still be there: found again near where it was
+            slid, found = [], []
+            for u, v, size in heads:
+                r = max(8, int(size * height * 0.6))
+                cx, cy = int(u * width), int(v * height)
+                x0, y0, x1, y1 = max(0, cx - r), max(0, cy - r), min(width, cx + r), min(height, cy + r)
+                reach = max(8, width // 40)
+                X0, Y0, X1, Y1 = max(0, x0 - reach), max(0, y0 - reach), min(width, x1 + reach), min(height, y1 + reach)
+                if x1 - x0 < 8 or y1 - y0 < 8:
+                    continue
+                _, score, _, at = cv2.minMaxLoc(cv2.matchTemplate(grey(after[Y0:Y1, X0:X1]), grey(before[y0:y1, x0:x1]), cv2.TM_CCOEFF_NORMED))
+                found.append(score)
+                slid.append((at[0] + X0 - x0, at[1] + Y0 - y0))
+            print(f"[Previs 3D] Joined to the place: heads kept {[round(float(value), 2) for value in found]}, moved {slid}")
+            if found and (min(found) < 0.5 or np.abs(np.array(slid) - np.median(np.array(slid), axis=0)).max() > width / 60):
+                continue  # a head changed, or they moved apart from each other
+            if slid:
+                dx, dy = np.median(np.array(slid), axis=0)
+                after = cv2.warpAffine(after, np.float32([[1, 0, -dx], [0, 1, -dy]]), (width, height), borderMode=cv2.BORDER_REPLICATE)
+            wide = cv2.dilate(touched.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(9, width // 9) | 1,) * 2))
+            weight = cv2.GaussianBlur(wide, (0, 0), max(3, width / 60)).astype(np.float32)[..., None] / 255
+            out = after * weight + before * (1 - weight)
+            for u, v, size in heads:  # the head there was, in the light of the new picture
+                r = size * height
+                sigma = max(3.0, r * 0.3)
+                kept = np.zeros((height, width), np.uint8)
+                cv2.ellipse(kept, (int(u * width), int(v * height)), (max(2, int(r * 0.36)), max(2, int(r * 0.44))), 0, 0, 360, 255, -1)
+                kept[cv2.erode(touched.astype(np.uint8), np.ones((5, 5), np.uint8)) == 0] = 0
+                soft = cv2.GaussianBlur(kept, (0, 0), max(1.5, r * 0.06)).astype(np.float32)[..., None] / 255
+                light = cv2.GaussianBlur(after.astype(np.float32), (0, 0), sigma) - cv2.GaussianBlur(before.astype(np.float32), (0, 0), sigma)
+                out = (before + light) * soft + out * (1 - soft)
+            target = self.store.folder(scene_id) / "frames" / f"joined_{uuid.uuid4().hex[:6]}.png"
+            Image.fromarray(np.clip(out, 0, 255).astype(np.uint8)).save(target)
+            return target
+        return None
 
     def draw(self, scene_id: str, frame_id: str, options: dict[str, Any]) -> dict[str, Any]:
         """v316: a frame drawn in another style (DRAW_STYLES), as a new version of it. options: style, version (-1: straight from the clay),

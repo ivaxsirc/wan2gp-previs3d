@@ -5188,6 +5188,19 @@ def head_words(entry: dict[str, Any]) -> str:
     return f"the head seen from behind{bent}: the back of the hair, the face not seen"
 
 
+PEOPLE_WORDS = re.compile(r"\b(man|men|woman|women|people|person|persons|couple|boys?|girls?|child|children|kids?|bab(?:y|ies)|famil(?:y|ies)|friends?|father|mother|dad|mum|mom|sons?|daughters?|wife|husband|"
+                          r"brothers?|sisters?|somebody|someone|lad(?:y|ies)|guys?|lovers|actors?|characters?|he|she|they|his|her|their|him|them|"
+                          r"homes?|don(?:a|es)|nois?|noi(?:a|es)|persones|persona|parella|gent|nens?|nen(?:a|es)|família|amics|amigues|pare|mare|fills?|fill(?:a|es)|hombres?|mujer(?:es)?|chic[oa]s?|pareja|niñ[oa]s?)\b", re.I)
+WATER_WORDS = re.compile(r"\b(water|sea|ocean|pool|lake|river|pond|beach|shore|bath|bathtub|jacuzzi|flood(?:ed)?|swimm?ing|aigua|mar|piscina|llac|riu|platja|banyera|agua|lago|río|playa|bañera)\b", re.I)
+
+
+def without_people(text: str, names: list[str]) -> str:
+    """v336 (four people on a sofa for two): what a set's description says of its place, without the parts that speak of people."""
+    named = [name for name in names if len(name) > 2]
+    speaks = lambda part: PEOPLE_WORDS.search(part) or any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", part, re.I) for name in named)  # noqa: E731
+    return ", ".join(part.strip(" .") for part in re.split(r"[.;,]\s+|\s+-\s+", text) if part.strip(" .") and not speaks(part))
+
+
 def colour_word(value: str) -> str:
     """v334: a colour (#rrggbb) in words."""
     import colorsys
@@ -5198,8 +5211,8 @@ def colour_word(value: str) -> str:
     light, strength, hue = (max(red, green, blue) + min(red, green, blue)) / 2, max(red, green, blue) - min(red, green, blue), hue * 360
     if strength < 0.07:
         return "black" if light < 0.14 else "dark grey" if light < 0.35 else "grey" if light < 0.65 else "light grey" if light < 0.85 else "white"
-    if light > 0.72 and strength < 0.3 and 25 <= hue <= 70:
-        return "cream"
+    if light >= 0.5 and strength < 0.4 and 20 <= hue <= 70:
+        return "cream" if light > 0.75 else "beige"
     if 12 <= hue < 48 and light < 0.6 and strength < 0.6:
         return "very dark brown" if light < 0.13 else "dark brown" if light < 0.28 else "brown" if light < 0.45 else "beige"
     name = next(word for limit, word in ((12, "red"), (42, "orange"), (68, "yellow"), (165, "green"), (195, "teal"), (255, "blue"), (292, "purple"), (345, "pink"), (361, "red")) if hue < limit)
@@ -12450,6 +12463,70 @@ class PrevisService:
         out.unlink(missing_ok=True)
         return {"frame": frame_id, "picture": updated["realistic"][-1]}
 
+    # v337 (the user: «put any photo of good quality, move its eyes as I like and save it with the same quality»): no set and no figure needed
+    def _loose_photo(self, token: str) -> tuple[np.ndarray, list[Any]]:
+        kept = self.__dict__.get("_loose", {}).get(token)
+        if kept is None:
+            raise ValueError("Open the photo again: WanGP was restarted, or other photos were opened after it.")
+        return kept
+
+    def loose_photo_open(self, source: Path) -> dict[str, Any]:
+        """A photo from the user's computer, whole: its faces, each with its own eyes and lips."""
+        from PIL import Image, ImageOps
+        if not self.liveportrait_ready():
+            raise ValueError("Download LivePortrait first: Models → Faces with sliders.")
+        try:
+            with Image.open(source) as opened:
+                image = ImageOps.exif_transpose(opened)
+                large = max(image.size) > 8192
+                picture = None if large else np.asarray(image.convert("RGB"))
+        except OSError as error:
+            raise ValueError("This file could not be read as a picture.") from error
+        if large:
+            raise ValueError("The photo is too large: 8192 pixels a side at most.")
+        height, width = picture.shape[:2]
+        token = uuid.uuid4().hex[:12]
+        with self._gpu:
+            editor = self._face_editor()
+            faces = editor.faces(picture)
+            found = []
+            for number, face in enumerate(faces):
+                prepared = editor.prepare(picture, face, key=(token, number))
+                found.append({"box": [face.box[0] / width, face.box[1] / height, face.box[2] / width, face.box[3] / height],
+                              "eyes": prepared.eyes, "lips": prepared.lips})
+        kept = self.__dict__.setdefault("_loose", {})
+        while len(kept) >= 3:
+            kept.pop(next(iter(kept)))
+        kept[token] = (picture, faces)  # in memory only: nothing of it is written on the disk
+        return {"id": token, "faces": found, "width": width, "height": height}
+
+    def loose_photo_edit(self, token: str, face: int, values: dict[str, float], keep: bool = False) -> bytes:
+        """The face from close up (a JPEG to look at), or (keep) the whole photo, as large as it was (PNG)."""
+        from PIL import Image
+        import io
+        picture, faces = self._loose_photo(token)
+        if not 0 <= face < len(faces):
+            raise ValueError("That face is not in the picture.")
+        values = {key: float(value) for key, value in values.items()}
+        if values:
+            with self._gpu:
+                editor = self._face_editor()
+                result = editor.edit_sharp(editor.prepare(picture, faces[face], key=(token, face)), values)
+        else:
+            result = picture
+        buffer = io.BytesIO()
+        if keep:
+            Image.fromarray(result).save(buffer, "PNG", compress_level=4)
+            return buffer.getvalue()
+        x0, y0, x1, y1 = faces[face].box
+        half = max(x1 - x0, y1 - y0) * 0.72
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        box = (int(max(0, cx - half)), int(max(0, cy - half)), int(min(picture.shape[1], cx + half)), int(min(picture.shape[0], cy + half)))
+        image = Image.fromarray(result).crop(box)
+        image.thumbnail((1400, 1400), Image.LANCZOS)
+        image.save(buffer, "JPEG", quality=94, subsampling=0)
+        return buffer.getvalue()
+
     # v320: the figure's real photo making the figure's face: a still, or the whole movement of its video
     def _acting_photo(self, scene_id: str, object_id: str, whole: bool = False) -> tuple[dict[str, Any], Any, Any, np.ndarray]:
         """(figure, editor, the largest face prepared, the picture): the photo cut round the face, unless whole. Call it holding self._gpu."""
@@ -13057,11 +13134,15 @@ class PrevisService:
             entry = shown.get(item["id"]) or {}
             if several and entry.get("towards") is not None and item.get("eyes") != "camera":  # v332: where the head looks, as in Style
                 head = head_words(entry)
+                settings = {**settings, "prompt": settings["prompt"].rstrip().rstrip(".") + "."}
                 face = " ".join(filter(None, [f"{head[0].upper()}{head[1:]}, exactly as the mannequin's.", eyes_words(entry), face]))
             if face:
                 settings = {**settings, "prompt": f"{settings['prompt'].rstrip()} {face}"}
             if statue:
-                settings = {**settings, "prompt": f"{settings['prompt'].rstrip().rstrip('.')}. The mannequin gives only the pose: the clothes are real cloth with weave, seams, folds and creases, the hair is real hair."}
+                told = outfit_told(item.get("outfit") or {}) if item.get("human") else ""
+                shown_in = "<Picture 2>" if own == "h3" else "image2"
+                dress = "" if wear else f"The clothes, with their colours, are those of {shown_in}{f'; if {shown_in} does not show them, {told}' if told else ''}. "  # v336: grey pyjamas came out
+                settings = {**settings, "prompt": f"{settings['prompt'].rstrip().rstrip('.')}. {dress}The mannequin gives only the pose, never its grey: the clothes are real cloth with weave, seams, folds and creases, the hair is real hair."}
             hx, hy, hs = entry.get("head") or (0, 0, 0)
             made = None
             for attempt in range(2):
@@ -15422,6 +15503,28 @@ class PrevisService:
         view.save(target)
         return target, sure
 
+    @staticmethod
+    def _still_grey(rgb: np.ndarray, at: tuple[float, float], size: float) -> bool:
+        """v336: whether a head came out as the sculpture it was made from: light, and with no colour of skin or hair."""
+        r = max(4, int(size * 0.3))
+        x, y = int(at[0]), int(at[1])
+        part = rgb[max(0, y - r):y + r, max(0, x - r):x + r].reshape(-1, 3).astype(np.int16)
+        return len(part) > 0 and float(np.median(part.max(axis=1) - part.min(axis=1))) < 14 and float(np.median(part.mean(axis=1))) > 105
+
+    def _find_people(self, rgb: np.ndarray) -> np.ndarray | None:
+        """v336: where a picture has people (WanGP's Magic Mask), or None when it cannot tell."""
+        try:
+            from shared import magic_mask
+            with self._gpu:
+                return magic_mask.generate_keyword_masks(rgb[None], ["person"], colorize_objects=True, color_palette=[(255, 0, 0)] * 8)[0, :, :, 0] > 0
+        except Exception as error:  # noqa: BLE001 - outside WanGP, or it finds none
+            print(f"[Previs 3D] People could not be looked for: {str(error)[:80]}")
+            return None
+
+    def _has_water(self, scene_id: str) -> bool:
+        scene = self.store.get(scene_id)
+        return bool(WATER_WORDS.search(" ".join([str(scene.get("prompt") or "")] + [f"{item.get('name') or ''} {item.get('description') or ''} {item.get('prompt') or ''}" for item in scene.get("objects") or [] if item.get("type") != "figure"])))
+
     def _cut_out(self, person: np.ndarray, figure: np.ndarray) -> np.ndarray:
         """The person of a picture on a plain background, as a mask (Magic Mask when WanGP has it, else what is not the background). figure: the
         mannequin's own shape there."""
@@ -15467,6 +15570,7 @@ class PrevisService:
         with Image.open(source) as opened:
             figures = np.asarray(opened.convert("RGB").resize((width, height), Image.LANCZOS))
         areas = {one["id"]: self._own_area(scene_id, frame, one["entry"], (width, height)) for one in cast}
+        water = self._has_water(scene_id)
         order = sorted((one for one in cast if areas[one["id"]] is not None and areas[one["id"]].sum() >= 0.0006 * width * height), key=lambda one: -one["distance"])
         touched = np.zeros((height, width), bool)
         step = (high - low) / (len(order) + 1)
@@ -15501,7 +15605,7 @@ class PrevisService:
             job.update(text=f"{one['name']}, alone ({number + 1} of {len(order)})")
             verb = "Photograph" if film else "Draw"
             refs, temporary = [str(cut)], [cut]
-            lines = [f"{named(1)} shows one {'white sculpture' if statue else 'mannequin'} alone on a plain grey background, {one['pose']}, with {one['head']}. {verb} one living {one['kind']} exactly in its place: the same pose of the body, arms, hands, fingers and legs, "
+            lines = [f"{named(1)} shows one mannequin alone on a plain grey background, {one['pose']}, with {one['head']}. {verb} one living {one['kind']} exactly in its place: the same pose of the body, arms, hands, fingers and legs, "
                      f"the same size and place in the picture, seen from exactly the same angle, {one['head']}. {eyes_words(one['entry'], one['eyes'])} {one['line']}"]
             # v331: a photo from the front turned every head to the camera. Seen from the front, the photo or the whole sheet; turned, only the sheet's
             # view from there; from behind, or with a photo only, neither: the hair as the figure's, and the face afterwards, from close up.
@@ -15539,25 +15643,29 @@ class PrevisService:
                 refs.append(str(rgb_copy(dressed)))
                 lines.append(f"Their clothes are those of {named(len(refs))}: only the clothes, not its person, pose or background.")
             elif statue and not one.get("worn"):
-                lines.append(f"They wear {one['told'] or 'plain everyday clothes'}, cut as the clothes of the sculpture.")
+                lines.append(f"They wear {one['told'] or 'plain everyday clothes'}, cut as the clothes of the mannequin.")
             elif not one.get("worn"):
                 lines.append(f"Their clothes have the shapes and the colours the mannequin wears in {named(1)}.")
             if statue:
-                lines.append(f"The sculpture in {named(1)} says only the pose, the size, the angle and the cut of the clothes: its smooth white surface is never copied, and its clothes are the parts in darker grey. "
-                             f"The clothes are real cloth with weave, seams, folds and creases that follow the body and its weight; the skin has pores, the hands have nails and lines.")
+                lines.append(f"The mannequin in {named(1)} is bald and in plain grey clothes only to show the pose, the size, the angle and the cut of the clothes: its smooth surface, its grey and its bald head are never copied. "
+                             f"This is a living human being: warm skin with pores on the face, the neck and the hands, moist eyes, nails; the clothes are real cloth with weave, seams, folds and creases that follow the body and its weight.")
             if scene:
-                lines.append(f"They are in this scene, for the light on them and whether they are wet: {scene}. But the scene itself is not shown.")
+                lines.append(f"They are in this scene, for the light on them{' and whether they are wet' if water else ''}: {scene}. But the scene itself is not shown.")
             lines.append(f"{'A frame of a live-action film: real skin, hair and cloth.' if film else f'The style: {DRAW_STYLES[style][0]}.'} Where the figure ends in a flat cut, the person ends there too. The background stays the same plain grey, with nothing else in it: "
-                         f"no floor, no water, no shadow, nobody else. No text.")
+                         f"no floor, no {'water, no ' if water else ''}shadow, nobody else. No text.")
             plain = [line for line in lines if not line.startswith("Who it is:")]
             if dressed is not None and likeness:  # without the likeness, the clothes' photo is the second picture
                 plain = [line.replace(named(len(refs)), named(len(refs) - 1)) if line.startswith("Their clothes are those of") else line for line in plain]
             made = None
             hx, hy, hs = one["entry"].get("head") or (0, 0, 0)
+            turned = False
             try:
                 for attempt in range(2):
-                    now_lines, now_refs = (lines, refs) if not attempt else (plain, [refs[0], *(refs[2:] if likeness else refs[1:])])
-                    if attempt:
+                    grey = attempt and not turned  # only its skin stayed the mannequin's: the likeness is kept
+                    now_lines, now_refs = (lines, refs) if not attempt or grey else (plain, [refs[0], *(refs[2:] if likeness else refs[1:])])
+                    if grey:
+                        now_lines = [*now_lines, "Very important: a real living person, with coloured human skin, real eyes and real hair on the head. Nothing in it is plaster, plastic or a doll."]
+                    elif attempt:
                         if likeness:
                             now_lines = [*now_lines, f"The hair: {one['hair_told'] or 'natural'}." if statue else f"The hair has the length, the cut and the colour it has in {named(1)}."]
                         now_lines = [*now_lines, f"Very important: {one['head']}, as in {named(1)}. The face is not turned to the viewer."]
@@ -15571,12 +15679,15 @@ class PrevisService:
                     with Image.open(again) as opened:
                         look = np.asarray(opened.convert("RGB"))
                     turn = self._face_turn(look, ((hx * width - x0) * look.shape[1] / cw, (hy * height - y0) * look.shape[0] / ch), 1.5 * hs * height * look.shape[0] / ch)
-                    wrong = turned_wrong(turn, one["entry"])
+                    wrong = turned = turned_wrong(turn, one["entry"])
+                    if statue and self._still_grey(look, ((hx * width - x0) * look.shape[1] / cw, (hy * height - y0) * look.shape[0] / ch), hs * height * look.shape[0] / ch):
+                        print(f"[Previs 3D] {one['name']}: still a sculpture")
+                        wrong = True
                     print(f"[Previs 3D] {one['name']}: head {head_seen(one['entry'])}, measured {'nothing' if turn is None else round(turn, 2)}{' (turned the wrong way)' if wrong else ''}")
                     if not wrong:
                         break
                     if not attempt:
-                        job.update(text=f"{one['name']} looked the wrong way: once more")
+                        job.update(text=f"{one['name']} did not come out right: once more")
             except RuntimeError as error:
                 if job.cancelled:
                     raise
@@ -15662,6 +15773,41 @@ class PrevisService:
             around_path.unlink(missing_ok=True)
         return tied or target
 
+    def _nobody(self, job: Job, scene_id: str, made: Path, settings: dict[str, Any], refs: list[str], text: str, around: str, more: str, model: str) -> Path:
+        """v336: the empty place, looked at: with somebody in it, once more without the words, and then whoever is left is painted out."""
+        from PIL import Image, ImageFilter
+        import cv2
+        for attempt in range(2):
+            with Image.open(made) as opened:
+                look = np.asarray(opened.convert("RGB"))
+            people = self._find_people(look)
+            share = float(people.mean()) if people is not None else 0.0
+            if share < 0.002:
+                return made
+            print(f"[Previs 3D] The empty place came with somebody in it ({share:.1%} of the picture)")
+            job.update(text="Somebody was in the empty place: taking them away")
+            if not attempt:
+                plain = text
+                for words in filter(None, [f"The place: {around}." if around else "", f"{more}." if more else ""]):
+                    plain = plain.replace(words, "")
+                again = {**settings, "image_refs": refs, "prompt": f"{plain} An empty set, with every seat and the floor free."}
+            else:
+                painter = model if model.startswith("qwen_image_21") else "qwen_image_21_turbo_7B"
+                turbo, height, width = "turbo" in painter, *look.shape[:2]
+                mask = self.store.folder(scene_id) / "frames" / f"nobody_{uuid.uuid4().hex[:6]}.png"
+                Image.fromarray(cv2.dilate(people.astype(np.uint8) * 255, np.ones((max(9, width // 40),) * 2, np.uint8))).filter(ImageFilter.GaussianBlur(4)).save(mask)
+                again = {"model_type": painter, "prompt": "Remove all the people in the masked place. Fill it with what is behind them, continuing the furniture, the floor, the walls and everything around exactly, with the same light. Nobody there.",
+                         "image_mode": 2, "video_prompt_type": "VAG", "image_guide": str(made), "image_mask": str(mask), "image_refs": None, "resolution": f"{width}x{height}", "denoising_strength": 1.0, "masking_strength": 1.0,
+                         "num_inference_steps": 8 if turbo else 30, "guidance_scale": 1.0 if turbo else 4.0, "sample_solver": "qwen21_turbo" if turbo else "default", "activated_loras": [], "loras_multipliers": ""}
+            try:
+                made = next((path for path in self._generate(job, again, 0.3, 0.35) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), made)
+            except RuntimeError as error:
+                if job.cancelled:
+                    raise
+                print(f"[Previs 3D] They could not be taken away: {error}")
+                return made
+        return made
+
     def _tie_people(self, job: Job, scene_id: str, frame: dict[str, Any], pasted: Path, touched: np.ndarray, model: str, low: float, high: float, scene: str = "") -> Path | None:
         """v333 (the user: a man cut out over the sea, no water round him): a light repaint could not make the place cover anybody. The edit model
         makes the whole picture again as one photograph (what each person rests on or goes into), of which only what is round the people is taken,
@@ -15672,11 +15818,13 @@ class PrevisService:
             before = np.asarray(opened.convert("RGB"))
         height, width = before.shape[:2]
         aspect = min(QWEN_SIZES, key=lambda key: abs(int(QWEN_SIZES[key].split("x")[0]) / int(QWEN_SIZES[key].split("x")[1]) - width / height))
+        people = len([entry for entry in frame.get("figures") or [] if entry.get("visible", True)])
         text = ("<image1> is a photo montage: people cut out and pasted on a photograph of a place. Make it one real photograph, taken at once, with nothing moved: the same camera and framing, the same place, the same people "
                 "in the same positions and sizes, with the same faces, hair, clothes, hands and gestures, each head turned exactly as it is and looking where it looks. "
-                "Repair where they meet the place. Whoever goes into something (water, grass, snow, sand, a bed) goes on inside it, and it covers them: no cut-out edge, its surface meets the body in an uneven line, "
-                "and water makes ripples, reflections and wet cloth there. Whoever stands, sits, lies or leans on something rests on it with their weight, with contact shadows, and their clothes fall over it. "
+                "Repair where they meet the place. " + ("Whoever is in the water goes on inside it, and it covers them: no cut-out edge, its surface meets the body in an uneven line, "
+                "with ripples, reflections and wet cloth there. " if self._has_water(scene_id) else "") + "Whoever stands, sits, lies or leans on something rests on it with their weight, with contact shadows, and their clothes fall over it. "
                 "Complete torn or missing bits of clothes, hands and feet. The light and the colours of the place fall on everybody. Nobody and nothing new."
+                + (f" There {'is exactly one person' if people == 1 else f'are exactly {people} people'} in the picture." if people else "")
                 + (f" The place: {scene}." if scene else ""))
         heads = [entry["head"] for entry in frame.get("figures") or [] if entry.get("visible", True) and isinstance(entry.get("head"), list) and len(entry["head"]) == 3
                  and 0 < entry["head"][0] < 1 and 0 < entry["head"][1] < 1]
@@ -15716,7 +15864,20 @@ class PrevisService:
                 dx, dy = np.median(np.array(slid), axis=0)
                 after = cv2.warpAffine(after, np.float32([[1, 0, -dx], [0, 1, -dy]]), (width, height), borderMode=cv2.BORDER_REPLICATE)
             wide = cv2.dilate(touched.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(9, width // 9) | 1,) * 2))
+            found_now = self._find_people(after)
+            if found_now is not None and float((found_now & (wide == 0)).mean()) > 0.003:
+                print("[Previs 3D] Joined to the place: somebody new came in")
+                continue
             weight = cv2.GaussianBlur(wide, (0, 0), max(3, width / 60)).astype(np.float32)[..., None] / 255
+            # v336 (a glow round them): how much lighter or darker the whole picture came out, measured at the rim and taken off
+            rim = ((weight[..., 0] > 0.02) & (weight[..., 0] < 0.6) & (cv2.dilate(touched.astype(np.uint8), np.ones((9, 9), np.uint8)) == 0)).astype(np.float32)
+            if rim.sum() > 500:
+                small = (max(1, width // 8), max(1, height // 8))
+                amount = cv2.resize(rim, small, interpolation=cv2.INTER_AREA)
+                off = cv2.resize(np.clip(after.astype(np.float32) - before.astype(np.float32), -40, 40) * rim[..., None], small, interpolation=cv2.INTER_AREA)
+                sigma = small[0] / 14
+                off = cv2.GaussianBlur(off, (0, 0), sigma) / np.maximum(cv2.GaussianBlur(amount, (0, 0), sigma), 1e-3)[..., None]
+                after = np.clip(after.astype(np.float32) - cv2.resize(off, (width, height), interpolation=cv2.INTER_LINEAR), 0, 255).astype(np.uint8)
             out = after * weight + before * (1 - weight)
             for u, v, size in heads:  # the head there was, in the light of the new picture
                 r = size * height
@@ -15781,8 +15942,11 @@ class PrevisService:
                 lines[1] = "Keep exactly the same camera, framing and perspective, the same place and every object where it is. There is nobody in the picture and nobody is added. Add nothing and remove nothing."
             if clay:
                 lines.append(f"{named(1)} is a plain 3D model of the scene: {'' if empty else 'its mannequins are living people with hair and clothes, and '}its plain blocks are the real things they stand for, finished with their own materials and colours.")
-                if place:
-                    lines.append(f"The scene: {self._english(job, place).rstrip('.')}.")
+                around = self._english(job, place).rstrip(". ") if place else ""
+                if empty:  # v336: words about people brought people into the empty place
+                    around = without_people(around, [str(item.get("name") or "") for item in objects.values() if item.get("type") == "figure"])
+                if around:
+                    lines.append(f"The {'place' if empty else 'scene'}: {around}.")
             if like:
                 refs.append(str(rgb_copy(self.store.resolve(scene_id, like))))
                 lines.append(f"{named(2)} is another shot of the same film: use exactly its {'light, colours, lens and grain' if film else 'drawing style, line, shading and palette'}. {'Only its look, none of its people. ' if empty else ''}Any person who is in both is the same character: the same face, hair, "
@@ -15847,8 +16011,10 @@ class PrevisService:
                 made = next((path for path in self._generate(job, settings, 0.05, 0.4 if cast else 1.0) if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
                 if made is None:
                     raise RuntimeError("The image model made no picture.")
+                if empty:
+                    made = self._nobody(job, scene_id, made, settings, [str(refs[0])], text, around if clay else "", more, model)
             if cast:
-                scene = ". ".join(filter(None, [self._english(job, place).rstrip(". ") if place else "", more]))
+                scene = without_people(". ".join(filter(None, [self._english(job, place).rstrip(". ") if place else "", more])), [str(item.get("name") or "") for item in objects.values() if item.get("type") == "figure"])
                 made = self._each_person(job, scene_id, frame, made, picture if clay else made, style, model, cast, scene, 0.05 if ready else 0.35, 0.92, whole_figures=clay, faces=bool(options.get("faces", True)))
             updated = self.store.add_realistic(scene_id, frame_id, made, f"Drawn ({style}, from {'the clay' if clay else f'version {version + 1}'}, {model})\n{text}")
             path = updated["realistic"][-1]

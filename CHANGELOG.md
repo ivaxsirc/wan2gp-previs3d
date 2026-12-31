@@ -1,5 +1,16 @@
 # Previs 3D: versions / versions
 
+## v337
+- **Retoca una foto** (botó nou a dalt, al costat de Guia; idea de l'usuari). Obres qualsevol foto del teu ordinador, sense plató ni figura, i amb lliscadors li mous la mirada, les parpelles, el cap, la boca… Fa servir LivePortrait.
+- **Es desa amb la mateixa mida i qualitat** (PNG, a les baixades). LivePortrait només treballa a 512 píxels: ara només diu cap on es mou cada cosa, i els píxels són els de la teva foto. El que no es mou no es toca.
+
+## v336
+- **Estil «com una pel·lícula»: ja no surt gent de més.** El lloc es pintava buit, però el text del plató parlava de persones i el model n'hi posava. Ara no rep aquella part del text, i el programa mira si hi ha algú: ho repeteix i, si cal, l'esborra.
+- **Cap cap d'estàtua**: la figura guarda el color de la pell (només la roba va en gris i sense cabells), i si un cap surt de guix, es repeteix.
+- **Aigua només on n'hi ha**: sortia aigua als peus del sofà.
+- **«Realista» amb dues persones**: la roba ja no agafa el gris del maniquí, i menys resplendor al voltant de les persones.
+- Cal tornar a capturar.
+
 ## v335
 - **«Realista» amb dues persones o més**: el model també veu cada figura com una escultura blanca, sense cabells, perquè no copiï la roba llisa del maniquí. La cara i la roba surten de la foto, o de la roba que has escrit. Amb una persona no canvia res.
 

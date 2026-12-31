@@ -2352,7 +2352,7 @@ export class Stage {
     const drawn = (node) => node.isMesh || node.isPoints || node.isLine || node.isSprite;
     const canvas = () => Object.assign(document.createElement('canvas'), {width, height}).getContext('2d', {willReadFrequently: true});
     const white = new THREE.MeshBasicMaterial({color: 0xffffff, toneMapped: false, side: THREE.DoubleSide});
-    const sculpture = new THREE.MeshStandardMaterial({color: 0xcfcfd2, roughness: 0.8, side: THREE.DoubleSide}), cloth = new THREE.MeshStandardMaterial({color: 0x9a9da6, roughness: 0.9, side: THREE.DoubleSide});
+    const cloth = new THREE.MeshStandardMaterial({color: 0x9a9da6, roughness: 0.9, side: THREE.DoubleSide});
     this.ground.visible = false;
     try {
       this.scene.traverse((node) => { if (drawn(node)) { moved.push([node, node.layers.mask]); node.layers.mask = 0; } });
@@ -2380,9 +2380,9 @@ export class Stage {
         const made = {id: entry.data.id, url: shoot()};
         if (!entry.data.model && !entry.data.skin?.photo && entry.data.body !== 'child') {  // a child keeps the colours of the clothes
           // v334 (the user: «it does it better when the capture is a white statue»): the model copied the figure's smooth coloured clothes and
-          // its cap of hair. The same figure as a white sculpture: the pose and the shape of the clothes, without colours or hair
+          // its cap of hair. The same figure bald and in plain grey clothes, their shape kept (v336: its skin in its colour: in white, a head stayed a sculpture)
           const kept = own.filter((node) => node.isMesh).map((node) => [node, node.material, node.layers.mask]);
-          for (const [node] of kept) { node.material = node.userData.garment ? cloth : sculpture; if (node.userData.garment === 'hair') node.layers.mask = 0; }
+          for (const [node] of kept) { if (node.userData.garment) node.material = cloth; if (node.userData.garment === 'hair') node.layers.mask = 0; }
           try { made.statue = shoot(); } finally { for (const [node, material, mask] of kept) { node.material = material; node.layers.mask = mask; } }
         }
         out.push(made);
@@ -2393,7 +2393,6 @@ export class Stage {
       this.scene.background = background;
       this.ground.visible = ground;
       white.dispose();
-      sculpture.dispose();
       cloth.dispose();
     }
     return out;

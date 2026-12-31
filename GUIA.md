@@ -285,6 +285,8 @@ Sobre una imatge realista:
 - **Retoca-la a WanDini**: obre la imatge a WanDini (WanGP 24) per girar-hi un objecte en 3D o retocar-la.
 - **Fes una altra versió**, compara versions amb el lliscador, **Desa aquesta imatge** o **Desa tots els passos**.
 
+**Retoca una foto** (botó de dalt): obre qualsevol foto del teu ordinador i, amb lliscadors, mou-li la mirada, les parpelles, el cap o la boca. Es desa a les baixades, tan gran com era. Cal LivePortrait (*Models* → *Cares amb lliscadors*).
+
 ### Dibuixar-la: anime, còmic, aquarel·la
 
 El botó **Estil** de cada fotograma (o **Dibuixa-la…** quan mires una versió) el dibuixa en un altre estil: **anime**, **anime senzill** (línia

@@ -57,6 +57,7 @@ class Prepared:
     lmk: np.ndarray
     eyes: float               # the face's own eyes-open ratio
     lips: float               # and lip-open ratio
+    still: np.ndarray | None = None  # v337: its crop as LivePortrait repaints it, without moving anything
 
 
 class FaceEditor:
@@ -153,9 +154,19 @@ class FaceEditor:
 
     def edit(self, prepared: Prepared, values: dict[str, float]) -> np.ndarray:
         """The whole picture with that face posed by the sliders (as LivePortrait's execute_image_retargeting does)."""
+        from .liveportrait.utils.crop import paste_back
+        return paste_back(self.pose(prepared, values), prepared.crop_m_c2o, prepared.picture, prepared.mask)
+
+    def edit_sharp(self, prepared: Prepared, values: dict[str, float]) -> np.ndarray:
+        """v337: the same, at the photo's own quality: LivePortrait's face (512 pixels) only says where each thing goes."""
+        if prepared.still is None:
+            prepared.still = self.pose(prepared, {})
+        return keep_detail(prepared.picture, prepared.crop_m_c2o, prepared.mask, prepared.still, self.pose(prepared, values))
+
+    def pose(self, prepared: Prepared, values: dict[str, float]) -> np.ndarray:
+        """The face's crop (512×512, RGB) posed by the sliders."""
         import torch
         from .liveportrait.utils.camera import get_rotation_matrix
-        from .liveportrait.utils.crop import paste_back
         value = {name: float(values.get(name, SLIDERS[name][2] if SLIDERS[name][2] is not None else
                                         (prepared.eyes if name == "eyes" else prepared.lips))) for name in SLIDERS}
         for name, (low, high, _) in SLIDERS.items():
@@ -177,8 +188,58 @@ class FaceEditor:
                 x_d = x_d + wrapper.retarget_lip(x_s, wrapper.calc_combined_lip_ratio([[value["lips"]]], prepared.lmk))
             x_d = wrapper.stitching(x_s, x_d)
             out = wrapper.warp_decode(prepared.feature, x_s, x_d)
-            face = wrapper.parse_output(out["out"])[0]
-        return paste_back(face, prepared.crop_m_c2o, prepared.picture, prepared.mask)
+            return wrapper.parse_output(out["out"])[0]
+
+
+def keep_detail(picture: np.ndarray, m_c2o: np.ndarray, mask: np.ndarray, still: np.ndarray, posed: np.ndarray) -> np.ndarray:
+    """v337 (the user: «and save the picture with the same quality»): the photo's own pixels moved as LivePortrait moved its face.
+    still, posed: LivePortrait's crop (RGB) at rest and with the sliders, both as soft as each other: the movement between them is
+    measured and given to the photo. Only what was hidden and now shows (a piece of iris, of the white of the eye) is taken from
+    LivePortrait; what does not move is not touched at all."""
+    import cv2
+    side = still.shape[0]
+    height, width = picture.shape[:2]
+    m = np.asarray(m_c2o, np.float64)[:2]
+    grey = lambda image: cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    flow_maker = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    flow_maker.setFinestScale(0)
+    flow_maker.setPatchSize(8)
+    flow_maker.setPatchStride(2)
+    flow = flow_maker.calc(grey(posed), grey(still), None)  # posed(p) = still(p + flow)
+    ys, xs = np.mgrid[0:side, 0:side].astype(np.float32)
+    moved = cv2.remap(still, xs + flow[..., 0], ys + flow[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    gap = lambda a, b: np.abs(a.astype(np.float32) - b.astype(np.float32)).max(axis=2)
+    step = lambda value, low, high: np.clip((value - low) / (high - low), 0, 1)
+    trust = 1 - step(cv2.GaussianBlur(gap(moved, posed), (0, 0), 1.0), 7, 18)
+    change = np.maximum(step(np.hypot(flow[..., 0], flow[..., 1]), 0.35, 0.9) * step(cv2.GaussianBlur(gap(still, posed), (0, 0), 2.0), 1.0, 3.0),
+                        step(gap(still, posed), 5, 12))
+    change = np.clip(cv2.GaussianBlur(cv2.dilate(change, np.ones((5, 5), np.uint8)), (0, 0), 2.0), 0, 1)
+    # only the part of the photo the face's crop covers
+    corners = np.array([[0, 0, 1], [side, 0, 1], [0, side, 1], [side, side, 1]], np.float64) @ m.T
+    x0, y0 = np.maximum(np.floor(corners.min(axis=0)).astype(int), 0)
+    x1, y1 = np.minimum(np.ceil(corners.max(axis=0)).astype(int), [width, height])
+    result = picture.copy()
+    if x1 <= x0 or y1 <= y0:
+        return result
+    here = m.copy()
+    here[:, 2] -= [x0, y0]
+    size = (int(x1 - x0), int(y1 - y0))
+    put = lambda image, how=cv2.INTER_LINEAR: cv2.warpAffine(image, here, size, flags=how, borderMode=cv2.BORDER_REPLICATE)
+    own = picture[y0:y1, x0:x1].astype(np.float32)
+    turned = put(flow @ here[:, :2].T.astype(np.float32))  # the movement, in the photo's pixels and directions
+    ys, xs = np.mgrid[0:size[1], 0:size[0]].astype(np.float32)
+    shifted = cv2.remap(own, xs + turned[..., 0], ys + turned[..., 1], cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    # LivePortrait repaints the colours a little: what is taken from it gets the photo's own
+    to_crop = cv2.invertAffineTransform(here)
+    small = cv2.warpAffine(own, to_crop, (side, side), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    tint = cv2.GaussianBlur(small - still.astype(np.float32), (0, 0), 12)
+    painted = put(np.clip(posed.astype(np.float32) + tint, 0, 255), cv2.INTER_CUBIC)
+    trust, change = put(trust.astype(np.float32))[..., None], put(change.astype(np.float32))[..., None]
+    soft = mask[y0:y1, x0:x1].astype(np.float32)
+    weight = change * (soft if soft.ndim == 3 else soft[..., None])
+    mixed = own * (1 - weight) + (shifted * trust + painted * (1 - trust)) * weight
+    result[y0:y1, x0:x1] = np.where(weight > 0.004, np.clip(mixed + 0.5, 0, 255), own).astype(np.uint8)
+    return result
 
 
 # v320 (the user: «it is hard to know how that face will look on the real photo»): the person's photo makes the figure's face

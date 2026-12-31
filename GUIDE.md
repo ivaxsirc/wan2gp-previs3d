@@ -281,6 +281,8 @@ On a realistic picture:
 - **Retouch in WanDini**: opens the picture in WanDini (WanGP 24) to turn an object in 3D or retouch it.
 - **Make another version**, compare versions with the slider, **Save this picture** or **Save every step**.
 
+**Retouch a photo** (button at the top): open any photo from your computer and move its gaze, eyelids, head or mouth with sliders. It is saved in your downloads, as large as it was. It needs LivePortrait (*Models* → *Faces with sliders*).
+
 ### Draw it: anime, comic, watercolour
 
 The **Style** button of each frame (or **Draw it…** while you look at a version) draws it in another style: **anime**, **simple anime** (clean

@@ -698,6 +698,25 @@ def create_app(service) -> FastAPI:
     def install_liveportrait_route(scene: str = Body("", embed=True)):
         return service.install_liveportrait(scene)
 
+    # v337: any photo, without a set
+    @app.post("/api/photo")
+    def loose_photo_open(photo: UploadFile = File(...)):
+        path = _temporary(photo, PICTURES)
+        try:
+            return service.loose_photo_open(path)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        finally:
+            path.unlink(missing_ok=True)
+
+    @app.post("/api/photo/{token}")
+    def loose_photo_edit(token: str, face: int = Body(0, embed=True), values: dict = Body({}, embed=True), keep: bool = Body(False, embed=True)):
+        try:
+            return Response(service.loose_photo_edit(token, face, values, keep), media_type="image/png" if keep else "image/jpeg",
+                            headers={"Cache-Control": "no-store"})
+        except (ValueError, TypeError) as error:
+            raise HTTPException(400, str(error)) from error
+
     # v308: only a painted area of a realistic picture redone
     @app.post("/api/scenes/{scene_id}/frames/{frame_id}/fix")
     async def fix_region(scene_id: str, frame_id: str, mask: UploadFile = File(...), text: str = Form(""), version: int = Form(-1),

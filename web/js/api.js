@@ -146,6 +146,13 @@ export const api = {
   },
   keepPhotoFace: (id, objectId, moment) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/photo-face`, {moment, keep: true}),
   photoActs: (id, objectId) => call('POST', `${BASE}/scenes/${id}/objects/${objectId}/photo-acts`),
+  // v337: any photo from the computer, without a set
+  openPhoto: (photo) => call('POST', `${BASE}/photo`, form({photo})),
+  editPhoto: async (token, face, values, keep = false) => {
+    const response = await fetch(`${BASE}/photo/${token}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({face, values, keep})});
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `${response.status}`);
+    return response.blob();
+  },
   facePreview: async (id, frameId, version, face, values) => {
     const response = await fetch(`${BASE}/scenes/${id}/frames/${frameId}/face`, {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({version, face, values, keep: false})});

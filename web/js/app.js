@@ -11,7 +11,7 @@ import {ASPECTS as LOOK_ASPECTS, rolePhrases, roleLines, sharedAspects, textureL
 import {SHAPES, STYLES, faceFor, shapeFor, styleFor} from './furniture.js';
 import {LANGUAGE, setLanguage, t, tServer} from './i18n.js';
 
-export const VERSION = '335';  // the same number as plugin_info.json and the zip's name
+export const VERSION = '337';  // the same number as plugin_info.json and the zip's name
 
 const $ = (selector) => document.querySelector(selector);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -7557,6 +7557,100 @@ async function faceDialog(frame, version) {
   drawBoxes();
 }
 
+// v337 (the user: «put a photo of good quality, move the eyes as I like, and save it with the same quality»): any photo, with no set and no
+// figure. LivePortrait only says where each thing moves: the pixels are the photo's (faceedit.keep_detail).
+function photoDialog() {
+  if (!state.status?.liveportrait) {
+    toast(t('Download LivePortrait first: Models → Faces with sliders.'), 'error');
+    return;
+  }
+  let opened = null, name = 'photo', face = 0, timer = null, asked = 0, before = null, after = null;
+  const values = {};
+  const clear = () => { for (const key of Object.keys(values)) delete values[key]; };
+  const drop = () => { for (const url of [before, after]) if (url) URL.revokeObjectURL(url); before = after = null; };
+  const picture = h('img', {alt: '', hidden: true, style: 'width:100%;display:block;border-radius:6px'});
+  const status = h('p', {class: 'note'}, t('Choose a photo: the face seen from the front or three-quarters. It is not sent anywhere: it stays on this computer.'));
+  const faces = h('div', {class: 'chips'});
+  const sliders = h('div', {class: 'face-sliders'});
+  const show = (blob, first) => {
+    const url = URL.createObjectURL(blob);
+    if (first) { drop(); before = url; } else { if (after) URL.revokeObjectURL(after); after = url; }
+    picture.src = url;
+    picture.hidden = false;
+  };
+  const draw = async () => {
+    const number = ++asked;
+    const first = !Object.keys(values).length;
+    status.textContent = t('Posing the face…');
+    try {
+      const blob = await api.editPhoto(opened.id, face, values);
+      if (number !== asked) return;
+      show(blob, first);
+      status.textContent = t('{width} × {height} pixels', {width: opened.width, height: opened.height});
+    } catch (error) { if (number === asked) status.textContent = ''; fail(error); }
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(draw, 220); };
+  const start = (index) => { clearTimeout(timer); face = index; clear(); render(); draw(); };
+  const render = () => {
+    if (!opened) { faces.replaceChildren(); sliders.replaceChildren(); return; }
+    faces.replaceChildren(...(opened.faces.length > 1 ? opened.faces.map((_, index) => h('button', {type: 'button', class: index === face ? 'on' : '',
+      onclick: () => start(index)}, t('Face {count}', {count: index + 1}))) : []));
+    const own = opened.faces[face];
+    const [head, eyes, mouth] = FACE_SLIDERS();
+    sliders.replaceChildren(...[eyes, head, mouth].map(([group, rows]) => h('div', {class: 'face-group'}, h('h4', {}, group),
+      // the gaze first: it is what this is for
+      ...[...rows].sort((a, b) => b[0].startsWith('gaze') - a[0].startsWith('gaze')).map(([key, label, min, max, step]) => {
+        const value = values[key] ?? own[key] ?? 0;
+        const number = h('span', {class: 'muted'}, (+value).toFixed(step < 0.1 ? 2 : 1));
+        return h('label', {class: 'face-row'}, h('span', {}, label), h('input', {type: 'range', min, max, step, value, 'data-key': key, oninput: (event) => {
+          values[key] = +event.target.value;
+          number.textContent = (+event.target.value).toFixed(step < 0.1 ? 2 : 1);
+          later();
+        }}), number);
+      }))));
+  };
+  const open = async (file) => {
+    clearTimeout(timer);
+    asked += 1;
+    opened = null;
+    clear(); render(); drop();
+    picture.hidden = true;
+    status.textContent = t('Finding the faces (the first time LivePortrait loads: a few seconds)…');
+    try {
+      const found = await api.openPhoto(file);
+      if (!found.faces.length) { status.textContent = t('No face found in this picture: it works on faces seen from the front or three-quarters, not too small.'); return; }
+      opened = found;
+      name = file.name.replace(/\.[^.]+$/, '') || 'photo';
+      const size = (one) => (one.box[2] - one.box[0]) * (one.box[3] - one.box[1]);
+      start(found.faces.reduce((best, one, index) => size(one) > size(found.faces[best]) ? index : best, 0));
+    } catch (error) { status.textContent = ''; fail(error); }
+  };
+  const save = async (button) => {
+    if (!opened || !Object.keys(values).length) { toast(t(opened ? 'Move a slider first.' : 'Choose a photo first.'), 'error'); return; }
+    button.disabled = true;
+    try {
+      const url = URL.createObjectURL(await api.editPhoto(opened.id, face, values, true));
+      h('a', {href: url, download: `${name}_${LANGUAGE === 'ca' ? 'retocada' : 'retouched'}.png`}).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast(t('Saved in your downloads, as large as it was (PNG).'));
+    } catch (error) { fail(error); }
+    button.disabled = false;
+  };
+  const dialog = openDialog(h('h3', {}, t('Retouch a photo')),
+    h('div', {class: 'studio'},
+      h('div', {class: 'face-view'}, h('label', {class: 'review-add'}, t('Choose a photo…'), h('input', {type: 'file', id: 'loose-photo', accept: 'image/png,image/jpeg,image/webp', hidden: true,
+        onchange: (event) => { const file = event.target.files[0]; event.target.value = ''; if (file) open(file); }})), faces, picture, status),
+      h('div', {class: 'studio-controls'}, sliders,
+        h('p', {class: 'note'}, t('What does not move is not touched: it stays exactly as in your photo. Small movements look best.')))),
+    h('div', {class: 'buttons'},
+      h('button', {type: 'button', class: 'plain', onclick: () => { if (opened) start(face); }}, t('Reset')),
+      h('button', {type: 'button', class: 'plain', onpointerdown: () => { if (before) picture.src = before; }, onpointerup: () => { if (after) picture.src = after; },
+        onpointerleave: () => { if (after) picture.src = after; }, title: t('Hold to see the picture as it was')}, t('Before')),
+      h('button', {type: 'button', class: 'plain', onclick: closeDialog}, t('Close')),
+      h('button', {type: 'button', class: 'primary', onclick: (event) => save(event.currentTarget)}, t('Save the photo'))));
+  dialog.addEventListener('close', () => { clearTimeout(timer); asked += 1; drop(); }, {once: true});
+}
+
 // v227: a realistic picture as a new WanDini image (WanGP 24's image editor, its own plugin, at /wandini on the same server): its picture
 // uploaded as an asset, a project with that one layer, then WanDini opened on it in a new tab. "Turn objects in 3D" is there.
 async function openInWandini(path, title) {
@@ -10389,6 +10483,7 @@ async function boot() {
   $('#sets-button').addEventListener('click', showSets);
   $('#settings-button').addEventListener('click', settingsDialog);
   $('#guide-button').addEventListener('click', guideDialog);
+  $('#photo-button').addEventListener('click', photoDialog);
   $('#storyboard-button').addEventListener('click', storyboardDialog);
   $('#film-button').addEventListener('click', () => filmDialog());
   $('#capture').addEventListener('click', captureFrame);
